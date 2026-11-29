@@ -27,10 +27,10 @@ type PeerManager struct {
 	connMap       map[string]*bufio.ReadWriter   // map of peer id to its map of connections with other peers
 }
 
-func NewPeerManager() *PeerManager {
+func NewPeerManager() (*PeerManager, error) {
 	currPeerId, err := utils.GetPeerId()
 	if err != nil {
-		currPeerId = ""
+		return nil, err
 	}
 	return &PeerManager{
 		currPeerId:    currPeerId,
@@ -38,7 +38,7 @@ func NewPeerManager() *PeerManager {
 		peersGroupMap: make(map[string]map[string]struct{}),
 		groups:        make(map[string]*types.SyncGroup),
 		connMap:       make(map[string]*bufio.ReadWriter),
-	}
+	}, nil
 }
 
 func (p *PeerManager) SetPeerId(peerId string) {
@@ -46,11 +46,6 @@ func (p *PeerManager) SetPeerId(peerId string) {
 }
 
 func (p *PeerManager) GetPeerId() (string, error) {
-	peerID, err := utils.GetPeerId()
-	if err != nil {
-		return "", err
-	}
-	p.SetPeerId(peerID)
 	return p.currPeerId, nil
 }
 

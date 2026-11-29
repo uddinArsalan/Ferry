@@ -34,7 +34,10 @@ import (
 // }
 
 func TestNode(t *testing.T) {
-	pm := peers.NewPeerManager()
+	pm, err := peers.NewPeerManager()
+	if err != nil {
+		t.Fatal(err)
+	}
 	pm.AddGroup("A", "group-A")
 	pm.AddGroup("B", "group-B")
 	privKey, err := utils.GetPrivKey()
@@ -97,7 +100,10 @@ func TestNodeInit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pm := peers.NewPeerManager()
+	pm, err := peers.NewPeerManager()
+	if err != nil {
+		t.Fatal(err)
+	}
 	eventChan := make(chan types.Event)
 	node, err := tcp.NewNode(context.Background(), privKeyA, pm, eventChan, 10, fileLogger.GetLogger())
 	if err != nil {

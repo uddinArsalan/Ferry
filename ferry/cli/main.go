@@ -401,6 +401,9 @@ func (c *Cli) createGroup() {
 	c.l.Printf("Group created successfully Group ID = %v\n", groupID)
 }
 
+// currently the rpc or db and local maps are not atomic
+// but as far as registry is updated we are ok as we will update
+// periodically
 func (c *Cli) initPeer() error {
 	authContext, err := AuthContext()
 	if err != nil {
@@ -449,6 +452,24 @@ func (c *Cli) initPeer() error {
 	} else {
 		if existingPeer == nil {
 			return fmt.Errorf("look up peer: server returned an empty peer")
+		}
+		// here peer exists means already initialised so we check this peer
+		// that is saved belongs to the newly authenticated user
+		// if yes thats ok , if not what should we do either reset peer id or ?
+		_, err = c.peerClient.CheckPeerOwnership(c.ctx, &peer.CheckPeerOwnershipRequest{
+			PeerId: peerID,
+		}, authContext)
+		if err != nil {
+			if status.Code(err) == codes.NotFound {
+				return fmt.Errorf("peer not found , invalid peer id")
+			}
+			if status.Code(err) == codes.PermissionDenied {
+				return fmt.Errorf(
+					"this device is already registered to another account; " +
+						"please switch back to the original account or explicitly reset this device",
+				)
+			}
+			return fmt.Errorf("check peer ownership: %w", err)
 		}
 		c.pm.AddPeer(peerID, existingPeer.Name, existingPeer.Address, existingPeer.Port)
 		c.l.Printf("Ferry is already initialized. Peer ID = %v", peerID)
