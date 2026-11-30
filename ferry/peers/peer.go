@@ -11,8 +11,7 @@ import (
 	"github.com/uddinArsalan/ferry/utils"
 )
 
-// we might need mutexes
-
+// nested locking might be here which may cause deadlock
 var (
 	ErrGrpNotFound  = errors.New("no group found with provided group id")
 	ErrNoConn       = errors.New("no connection found")
@@ -28,10 +27,10 @@ type PeerManager struct {
 	connMap       map[string]*bufio.ReadWriter   // map of peer id to its map of connections with other peers
 }
 
-func NewPeerManager() *PeerManager {
+func NewPeerManager() (*PeerManager, error) {
 	currPeerId, err := utils.GetPeerId()
 	if err != nil {
-		currPeerId = ""
+		return nil, err
 	}
 	return &PeerManager{
 		currPeerId:    currPeerId,
@@ -39,7 +38,7 @@ func NewPeerManager() *PeerManager {
 		peersGroupMap: make(map[string]map[string]struct{}),
 		groups:        make(map[string]*types.SyncGroup),
 		connMap:       make(map[string]*bufio.ReadWriter),
-	}
+	}, nil
 }
 
 func (p *PeerManager) SetPeerId(peerId string) {
@@ -47,11 +46,6 @@ func (p *PeerManager) SetPeerId(peerId string) {
 }
 
 func (p *PeerManager) GetPeerId() (string, error) {
-	peerID, err := utils.GetPeerId()
-	if err != nil {
-		return "", err
-	}
-	p.SetPeerId(peerID)
 	return p.currPeerId, nil
 }
 
@@ -71,6 +65,8 @@ func (p *PeerManager) AddPeer(peerId, name, address string, port uint32) {
 }
 
 func (p *PeerManager) GetPeerDetail(peerId string) (*types.Peer, bool) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	peer, ok := p.peers[peerId]
 	if !ok {
 		return nil, false
@@ -190,20 +186,27 @@ func (p *PeerManager) RemovePeerFromGroup(peerId string, groupID string) error {
 }
 
 func (p *PeerManager) GetPeersToConnect() []types.PeerLocal {
-	peersArr := make([]types.PeerLocal, 0)
-	if p.currPeerId == "" {
-		return []types.PeerLocal{}
-	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	// provides all groups for which peer is a member
+	peersArr := make([]types.PeerLocal, 0)
+	if p.currPeerId == "" {
+		return peersArr
+	}
+	seen := make(map[string]struct{})
 	for groupID := range p.peersGroupMap[p.currPeerId] {
-		peers, ok := p.GetGroupPeers(groupID)
+		group, ok := p.groups[groupID]
 		if !ok {
-			return nil
+			continue
 		}
-		for peerId := range peers {
-			peersArr = append(peersArr, peers[peerId])
+		for peerID, peer := range group.Peers {
+			if peerID == p.currPeerId {
+				continue
+			}
+			if _, ok := seen[peerID]; ok {
+				continue
+			}
+			seen[peerID] = struct{}{}
+			peersArr = append(peersArr, peer)
 		}
 
 	}

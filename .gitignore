@@ -1,4 +1,7 @@
 certs/*.key
+app.log
+
+PROJECT_GUIDE.md
 
 # peer - id ,name,address,port ,last_seen
 # req from other peers to add in some groups

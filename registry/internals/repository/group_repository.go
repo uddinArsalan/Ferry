@@ -3,6 +3,9 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
+	"time"
 
 	"github.com/uddinArsalan/ferry-registry/internals/domain"
 )
@@ -51,8 +54,21 @@ func (r *GroupRepository) GetGroupByGrpID(ctx context.Context, localGroupID stri
 	row := r.db.QueryRowContext(ctx, query, localGroupID)
 	var group domain.Group
 	if err := row.Scan(&group.ID, &group.Name, &group.UserID, &group.GroupID, &group.CreatedAt); err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil // No group found with the given ID
+		}
+		return nil, err
+	}
+	return &group, nil
+}
+
+func (r *GroupRepository) GetGroupByGrpIDForUser(ctx context.Context, userID int64, localGroupID string) (*domain.Group, error) {
+	query := "SELECT id, name, user_id,group_id, created_at FROM groups WHERE user_id = $1 AND group_id = $2"
+	row := r.db.QueryRowContext(ctx, query, userID, localGroupID)
+	var group domain.Group
+	if err := row.Scan(&group.ID, &group.Name, &group.UserID, &group.GroupID, &group.CreatedAt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil // No group found with the given IDs
 		}
 		return nil, err
 	}
@@ -67,13 +83,16 @@ func (r *GroupRepository) GetGroupsForPeer(ctx context.Context, localPeerID stri
 	if err := row.Scan(&peerID); err != nil {
 		return nil, err
 	}
-	query := `SELECT id,name,user_id,group_id,created_at 
+	query := `SELECT g.id, g.name, g.user_id, g.group_id, g.created_at
 				FROM groups AS g
 				 JOIN group_peer_membership AS m
 				   ON g.id = m.group_id
 				     WHERE m.peer_id = $1`
 	rows, err := r.db.QueryContext(ctx, query, peerID)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	defer rows.Close()
@@ -133,18 +152,21 @@ func (r *GroupRepository) CreateGroupPeerMembership(
 
 func (r *GroupRepository) GetGroupPeerMembership(
 	ctx context.Context,
-	localPeerID, localGroupID string) (domain.PeerGroupMembership, error) {
+	localPeerID, localGroupID string) (*domain.PeerGroupMembership, error) {
 	dbIDs, err := r.getDBPeerGroupID(ctx, localPeerID, localGroupID)
 	if err != nil {
-		return domain.PeerGroupMembership{}, err
+		return nil, err
 	}
 	var mem domain.PeerGroupMembership
 	query := "SELECT group_id,peer_id,role,joined_at FROM group_peer_membership WHERE group_id = $1 AND peer_id = $2"
 	row := r.db.QueryRowContext(ctx, query, dbIDs.GroupID, dbIDs.PeerID)
 	if err := row.Scan(&mem.GroupID, &mem.PeerID, &mem.Role, &mem.JoinedAt); err != nil {
-		return domain.PeerGroupMembership{}, err
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
 	}
-	return mem, nil
+	return &mem, nil
 }
 
 func (r *GroupRepository) CreateJoinRequest(
@@ -162,7 +184,7 @@ func (r *GroupRepository) CreateJoinRequest(
 	}
 	query2 := "SELECT id FROM peers WHERE peer_id = $1"
 	var recipientPeerID int64
-	row = r.db.QueryRowContext(ctx, query2, recipientPeerID)
+	row = r.db.QueryRowContext(ctx, query2, localRecipientPeerID)
 	if err := row.Scan(&recipientPeerID); err != nil {
 		return err
 	}
@@ -226,7 +248,7 @@ func (r *GroupRepository) UpdateJoinRequestStatus(
 	status domain.JoinStatus) error {
 	query := `
 			UPDATE membership_requests
-				SET request_status = $1
+				SET status = $1
 			WHERE id = $2
 	`
 	_, err := r.db.ExecContext(ctx, query, status.String(), requestID)
@@ -603,20 +625,17 @@ func (r *GroupRepository) GetGroupRolePeerID(ctx context.Context, role domain.Pe
 func (r *GroupRepository) GetPeerSyncSnapshot(ctx context.Context, peerID string) ([]domain.GroupWithPeers, error) {
 	query := `
 		SELECT
-   			 g.id,
-   			 g.group_id,
-   			 g.name,
-   			 g.created_at,
-    	JSONB_AGG(
-        JSONB_BUILD_OBJECT(
-            'id', p.id,
-            'peer_id', p.peer_id,
-            'name', p.name,
-            'address', p.address,
-            'port', p.port,
-            'last_seen', p.last_seen
-        )
-    	) AS peers
+			g.id,
+			g.group_id,
+			g.name,
+			g.created_at,
+			p.id,
+			p.peer_id,
+			p.user_id,
+			p.name,
+			p.port,
+			p.address,
+			p.last_seen
 		FROM groups g
 		JOIN group_peer_membership m ON m.group_id = g.id
 		JOIN peers p ON p.id = m.peer_id
@@ -627,7 +646,7 @@ func (r *GroupRepository) GetPeerSyncSnapshot(ctx context.Context, peerID string
         	SELECT id FROM peers WHERE peer_id = $1
     	)
 	)
-	GROUP BY g.id, g.group_id, g.name, g.created_at;
+		ORDER BY g.id, p.id;
 	`
 
 	rows, err := r.db.QueryContext(ctx, query, peerID)
@@ -636,21 +655,45 @@ func (r *GroupRepository) GetPeerSyncSnapshot(ctx context.Context, peerID string
 	}
 	defer rows.Close()
 
-	var groups []domain.GroupWithPeers
+	groups := make([]domain.GroupWithPeers, 0)
+	groupIndexes := make(map[int64]int)
 	for rows.Next() {
-		var group domain.GroupWithPeers
-
+		var groupID int64
+		var groupLocalID, groupName string
+		var groupCreatedAt time.Time
+		var peer domain.Peer
 		if err := rows.Scan(
-			&group.Id,
-			&group.GroupId,
-			&group.Name,
-			&group.CreatedAt,
-			&group.Peers,
+			&groupID,
+			&groupLocalID,
+			&groupName,
+			&groupCreatedAt,
+			&peer.ID,
+			&peer.PeerID,
+			&peer.UserID,
+			&peer.Name,
+			&peer.Port,
+			&peer.Address,
+			&peer.LastSeen,
 		); err != nil {
 			return nil, err
 		}
+		if peer.PeerID == "" {
+			return nil, fmt.Errorf("snapshot for group %q contains a peer with an empty peer_id (peer row id %d)", groupLocalID, peer.ID)
+		}
 
-		groups = append(groups, group)
+		index, ok := groupIndexes[groupID]
+		if !ok {
+			index = len(groups)
+			groupIndexes[groupID] = index
+			groups = append(groups, domain.GroupWithPeers{
+				Id:        groupID,
+				GroupId:   groupLocalID,
+				Name:      groupName,
+				CreatedAt: groupCreatedAt,
+				Peers:     make([]domain.Peer, 0),
+			})
+		}
+		groups[index].Peers = append(groups[index].Peers, peer)
 	}
 
 	if err := rows.Err(); err != nil {

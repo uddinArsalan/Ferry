@@ -175,6 +175,12 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/uddinArsalan/ferry-proto v0.0.0-20261025140614-be6bd77c7db9 h1:kK/AZMEFRpWCvOU/qw3EMeHHkRAne9ITWU17SmO3s+E=
 github.com/uddinArsalan/ferry-proto v0.0.0-20261025140614-be6bd77c7db9/go.mod h1:8kaZTLGB5jS4mxcgP/YU7U7sOo8u1a4KAEKOyMnPgVQ=
+github.com/uddinArsalan/ferry-proto v0.0.0-20261128203823-24bd23e7338a h1:hHJ6mK9qZL8nBWV83rrKTOGlzVvw0q8IbfwPdqfaVLg=
+github.com/uddinArsalan/ferry-proto v0.0.0-20261128203823-24bd23e7338a/go.mod h1:8kaZTLGB5jS4mxcgP/YU7U7sOo8u1a4KAEKOyMnPgVQ=
+github.com/uddinArsalan/ferry-proto v0.0.0-20261128204700-4b8dae04dea8 h1:+Nqe/Ubt86Xrec4/LCO7/+pm+eHAPBb/B+ERlnVbAL0=
+github.com/uddinArsalan/ferry-proto v0.0.0-20261128204700-4b8dae04dea8/go.mod h1:8kaZTLGB5jS4mxcgP/YU7U7sOo8u1a4KAEKOyMnPgVQ=
+github.com/uddinArsalan/ferry-proto v0.0.0-20261129122203-ccd182d548c3 h1:FXN98lXbbyS+lXyHERd7y7/jE55IcIclRW2Ps0PZ4uo=
+github.com/uddinArsalan/ferry-proto v0.0.0-20261129122203-ccd182d548c3/go.mod h1:8kaZTLGB5jS4mxcgP/YU7U7sOo8u1a4KAEKOyMnPgVQ=
 github.com/wlynxg/anet v0.0.5 h1:J3VJGi1gvo0JwZ/P1/Yc/8p63SoW98B5dHkYDmpgvvU=
 github.com/wlynxg/anet v0.0.5/go.mod h1:eay5PRQr7fIVAMbTbchTnO9gG65Hg/uYGdc7mguHxoA=
 github.com/zalando/go-keyring v0.2.8 h1:6sD/Ucpl7jNq10rM2pgqTs0sZ9V3qMrqfIIy5YPccHs=
