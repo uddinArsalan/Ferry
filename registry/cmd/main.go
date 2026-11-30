@@ -51,7 +51,7 @@ func main() {
 	peerRepo := repository.NewPeerRepository(db)
 	groupRepo := repository.NewGroupRepository(db)
 
-	groupServer := group.NewGroupServer(groupRepo)
+	groupServer := group.NewGroupServer(groupRepo, peerRepo)
 	peerServer := peer.NewPeerService(peerRepo)
 	authServer := auth.NewAuthService(authRepo, passwordStore, tokenStore)
 

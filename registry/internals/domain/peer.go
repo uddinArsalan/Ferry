@@ -5,13 +5,13 @@ import (
 )
 
 type Peer struct {
-	ID       int64
-	PeerID   string
-	UserID   int64
-	Name     string
-	Port     uint32
-	Address  string
-	LastSeen time.Time
+	ID       int64     `json:"id"`
+	PeerID   string    `json:"peer_id"`
+	UserID   int64     `json:"user_id"`
+	Name     string    `json:"name"`
+	Port     uint32    `json:"port"`
+	Address  string    `json:"address"`
+	LastSeen time.Time `json:"last_seen"`
 }
 
 type PeerRole int

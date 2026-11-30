@@ -186,20 +186,27 @@ func (p *PeerManager) RemovePeerFromGroup(peerId string, groupID string) error {
 }
 
 func (p *PeerManager) GetPeersToConnect() []types.PeerLocal {
-	peersArr := make([]types.PeerLocal, 0)
-	if p.currPeerId == "" {
-		return []types.PeerLocal{}
-	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	// provides all groups for which peer is a member
+	peersArr := make([]types.PeerLocal, 0)
+	if p.currPeerId == "" {
+		return peersArr
+	}
+	seen := make(map[string]struct{})
 	for groupID := range p.peersGroupMap[p.currPeerId] {
-		peers, ok := p.GetGroupPeers(groupID)
+		group, ok := p.groups[groupID]
 		if !ok {
-			return nil
+			continue
 		}
-		for peerId := range peers {
-			peersArr = append(peersArr, peers[peerId])
+		for peerID, peer := range group.Peers {
+			if peerID == p.currPeerId {
+				continue
+			}
+			if _, ok := seen[peerID]; ok {
+				continue
+			}
+			seen[peerID] = struct{}{}
+			peersArr = append(peersArr, peer)
 		}
 
 	}

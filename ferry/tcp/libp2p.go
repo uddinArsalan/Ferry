@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -127,9 +126,11 @@ func (n *Node) Start() {
 
 func (n *Node) ConnectToPeers(peersToConnect []types.PeerLocal) {
 	for _, p := range peersToConnect {
-		_, err := n.pm.GetPeersConn(p.Peer.ID)
-		if errors.Is(err, peers.ErrNoConn) {
-			n.log.Printf("connection already exists with this peer")
+		if p.Peer.ID == "" || p.Peer.ID == n.node.ID().String() {
+			continue
+		}
+		if _, err := n.pm.GetPeersConn(p.Peer.ID); err == nil {
+			// A stream is already registered for this peer.
 			continue
 		}
 		peerAddr := fmt.Sprintf("/ip4/%s/tcp/%d/p2p/%s", p.Peer.Address, p.Peer.Port, p.Peer.ID)
@@ -144,7 +145,7 @@ func (n *Node) ConnectToPeers(peersToConnect []types.PeerLocal) {
 			time.Hour,
 		)
 
-		s, err := n.node.NewStream(context.Background(), peerInfo.ID, syncID)
+		s, err := n.node.NewStream(n.ctx, peerInfo.ID, syncID)
 		if err != nil {
 			n.log.Printf("Error connecting to peer: %v", err)
 			continue
