@@ -62,6 +62,10 @@ github.com/uddinArsalan/ferry-proto v0.0.0-20261128204700-4b8dae04dea8 h1:+Nqe/U
 github.com/uddinArsalan/ferry-proto v0.0.0-20261128204700-4b8dae04dea8/go.mod h1:8kaZTLGB5jS4mxcgP/YU7U7sOo8u1a4KAEKOyMnPgVQ=
 github.com/uddinArsalan/ferry-proto v0.0.0-20261129122203-ccd182d548c3 h1:FXN98lXbbyS+lXyHERd7y7/jE55IcIclRW2Ps0PZ4uo=
 github.com/uddinArsalan/ferry-proto v0.0.0-20261129122203-ccd182d548c3/go.mod h1:8kaZTLGB5jS4mxcgP/YU7U7sOo8u1a4KAEKOyMnPgVQ=
+github.com/uddinArsalan/ferry-proto v0.0.0-20261201145220-edb5cf9a3566 h1:8Lf7zq5bpdr6+zIJRBazil8iP4YyLWoeO0JcbN1dPvU=
+github.com/uddinArsalan/ferry-proto v0.0.0-20261201145220-edb5cf9a3566/go.mod h1:8kaZTLGB5jS4mxcgP/YU7U7sOo8u1a4KAEKOyMnPgVQ=
+github.com/uddinArsalan/ferry-proto v0.0.0-20261201152124-a54011aa10bb h1:v13U3C+p6FAfpUfd9d9X4NM93F7ZgyNsuuI64yWlHCM=
+github.com/uddinArsalan/ferry-proto v0.0.0-20261201152124-a54011aa10bb/go.mod h1:8kaZTLGB5jS4mxcgP/YU7U7sOo8u1a4KAEKOyMnPgVQ=
 golang.org/x/crypto v0.57.0 h1:3ZVCjf8Ggz7zneR/EHRVx68Ctf+2pmIMP2UFhh9cC6M=
 golang.org/x/crypto v0.57.0/go.mod h1:Fdz0i5U6CoizGwLda9DttjSk6qlZo25zYNtR+ycvuZA=
 golang.org/x/net v0.59.0 h1:5zfYln+w5XCxwrnMMJPufRgNoXEaGxl0wo5GqPXyues=

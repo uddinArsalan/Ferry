@@ -111,7 +111,7 @@ func (c *Cli) getAvailableCommands() map[string]Command {
 		},
 		"get peer": {
 			Name:        "get peer",
-			Description: "get curr peer details",
+			Description: "get current peer details",
 			Callback:    func() error { c.getPeer(); return nil },
 		},
 		"invite accept": {
@@ -524,6 +524,11 @@ func (c *Cli) initPeer() error {
 }
 
 func (c *Cli) getPeer() {
+	authContext, err := AuthContext()
+	if err != nil {
+		c.reportError("get peer: get authentication", err)
+		return
+	}
 	peerID, err := utils.GetPeerId()
 	if err != nil {
 		c.reportError("get local peer ID", err)
@@ -531,7 +536,7 @@ func (c *Cli) getPeer() {
 	}
 	peer, err := c.peerClient.GetPeer(c.ctx, &peer.GetPeerRequest{
 		PeerId: peerID,
-	})
+	}, authContext)
 	if err != nil {
 		c.reportError("lookup peer: get peer", err)
 		c.l.Println("peer not found : please initialise first")
@@ -644,30 +649,12 @@ func (c *Cli) rejectInvite() {
 		return
 	}
 
-	req, err := c.groupClient.GetJoinRequest(c.ctx, &group.GetJoinReq{
+	_, err = c.groupClient.RespondToJoinRequest(c.ctx, &group.RespondToJoinReqRequest{
 		RequestId: requestID,
+		PeerId:    currPeerID,
+		Action:    group.Action_REJECT,
 	}, authContext)
-	if err != nil {
-		if status.Code(err) == codes.NotFound {
-			c.l.Println("Invitation request not found.")
-		} else {
-			c.reportError("reject invitation: get request", err)
-		}
-		return
-	}
-	// so here we check whether this req (invite) ,if not meant for curr peer
-	if req.RecipientPeerId != currPeerID {
-		c.l.Println("invalid request id")
-		return
-	}
-	if req.Type == group.JoinType_JOIN_REQUEST {
-		c.l.Println("That request is a join request, not an invitation.")
-		return
-	}
-	_, err = c.groupClient.UpdateJoinRequestStatus(c.ctx, &group.UpdateJoin{
-		RequestId: requestID,
-		Status:    group.INVITE_STATUS_REJECTED,
-	}, authContext)
+
 	if err != nil {
 		c.reportError("reject invitation", err)
 		return
@@ -712,6 +699,18 @@ func (c *Cli) acceptInvite() {
 		c.l.Println("invalid request id")
 		return
 	}
+
+	_, err = c.groupClient.RespondToJoinRequest(c.ctx, &group.RespondToJoinReqRequest{
+		RequestId: requestID,
+		PeerId:    currPeerID,
+		Action:    group.Action_ACCEPT,
+	}, authContext)
+
+	if err != nil {
+		c.reportError("accept invitation", err)
+		return
+	}
+
 	localDir, err := c.readInput("Enter the local directory to sync:")
 	if err != nil {
 		c.reportError("accept invitation: read local directory", err)
@@ -720,27 +719,6 @@ func (c *Cli) acceptInvite() {
 
 	if localDir == "" {
 		c.l.Println("Local directory is required.")
-		return
-	}
-	_, err = c.groupClient.UpdateJoinRequestStatus(c.ctx, &group.UpdateJoin{
-		RequestId: requestID,
-		Status:    group.INVITE_STATUS_ACCEPTED,
-	}, authContext)
-	if err != nil {
-		c.reportError("accept invitation", err)
-		return
-	}
-
-	// since this peer accepted a request now its a part of the group
-	// so we need to create membership
-	_, err = c.groupClient.CreateGroupPeerMembership(c.ctx, &group.CreateGroupPeerMembershipRequest{
-		GroupId: req.GroupId,
-		PeerId:  req.RecipientPeerId,
-		Role:    group.PeerRole_MEMBER,
-	}, authContext)
-
-	if err != nil {
-		c.reportError("accept invitation : create membership", err)
 		return
 	}
 
@@ -860,6 +838,12 @@ func (c *Cli) acceptJoin() {
 		return
 	}
 
+	currPeerID, err := c.pm.GetPeerId()
+	if err != nil {
+		c.reportError("accept join request: get local peer ID", err)
+		return
+	}
+
 	req, err := c.groupClient.GetJoinRequest(c.ctx, &group.GetJoinReq{
 		RequestId: requestID,
 	}, authContext)
@@ -873,33 +857,19 @@ func (c *Cli) acceptJoin() {
 		return
 	}
 
-	if req.Type == group.JoinType_INVITE {
-		c.l.Println("That request is an invitation, not a join request.")
-		return
-	}
-
-	currPeerID, err := c.pm.GetPeerId()
-	if err != nil {
-		c.reportError("accept join request: get local peer ID", err)
-		return
-	}
-
-	mem, err := c.groupClient.GetGroupPeerMembership(c.ctx, &group.GetGroupPeerMembershipRequest{
-		GroupId: req.GroupId,
-		PeerId:  currPeerID,
+	// need to decide whether curr peer is authorized to perform this,
+	// for this request id
+	_, err = c.groupClient.RespondToJoinRequest(c.ctx, &group.RespondToJoinReqRequest{
+		RequestId: requestID,
+		PeerId:    currPeerID,
+		Action:    group.Action_ACCEPT,
 	}, authContext)
 
 	if err != nil {
-		c.reportError("invite peer: check local membership", err)
-		return
-	}
-	if mem.Role == group.PeerRole_MEMBER {
-		c.l.Println("the current peer is not authorized to perform this.")
+		c.reportError("accept join request", err)
 		return
 	}
 
-	// need to decide whether curr peer is authorized to perform this,
-	// for this request id
 	localDir, err := c.readInput("Enter the local directory to sync:")
 	if err != nil {
 		c.reportError("accept join request: read local directory", err)
@@ -908,29 +878,6 @@ func (c *Cli) acceptJoin() {
 
 	if localDir == "" {
 		c.l.Println("Local directory is required.")
-		return
-	}
-	_, err = c.groupClient.UpdateJoinRequestStatus(c.ctx, &group.UpdateJoin{
-		RequestId: requestID,
-		Status:    group.INVITE_STATUS_ACCEPTED,
-	}, authContext)
-
-	if err != nil {
-		c.reportError("accept join request", err)
-		return
-	}
-
-	// now make the sender peer part of a group
-	// since we group owner/admin accepted a request now we have to make the sender peer
-	// part of the group
-	_, err = c.groupClient.CreateGroupPeerMembership(c.ctx, &group.CreateGroupPeerMembershipRequest{
-		GroupId: req.GroupId,
-		PeerId:  req.SenderPeerId,
-		Role:    group.PeerRole_MEMBER,
-	}, authContext)
-
-	if err != nil {
-		c.reportError("accept join : create membership", err)
 		return
 	}
 
@@ -963,25 +910,18 @@ func (c *Cli) rejectJoin() {
 		return
 	}
 
-	req, err := c.groupClient.GetJoinRequest(c.ctx, &group.GetJoinReq{
-		RequestId: requestID,
-	}, authContext)
+	currPeerID, err := c.pm.GetPeerId()
 	if err != nil {
-		if status.Code(err) == codes.NotFound {
-			c.l.Println("Join request not found.")
-		} else {
-			c.reportError("reject join request: get request", err)
-		}
+		c.reportError("reject join request: get local peer ID", err)
 		return
 	}
-	if req.Type == group.JoinType_INVITE {
-		c.l.Println("That request is an invitation, not a join request.")
-		return
-	}
-	_, err = c.groupClient.UpdateJoinRequestStatus(c.ctx, &group.UpdateJoin{
+
+	_, err = c.groupClient.RespondToJoinRequest(c.ctx, &group.RespondToJoinReqRequest{
 		RequestId: requestID,
-		Status:    group.INVITE_STATUS_REJECTED,
+		PeerId:    currPeerID,
+		Action:    group.Action_REJECT,
 	}, authContext)
+
 	if err != nil {
 		c.reportError("reject join request", err)
 		return

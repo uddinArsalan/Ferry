@@ -18,11 +18,16 @@ import (
 )
 
 var (
-	ErrGroupNotFound     = status.Error(codes.NotFound, "group not found")
-	ErrPeerGroupNotFound = status.Error(codes.NotFound, "peer not found in the group")
-	ErrPeerGroupFound    = status.Error(codes.AlreadyExists, "peer already exists in this group already")
-	ErrPeerNotAuthorised = status.Error(codes.PermissionDenied, "peer is not authorized or not have enough permission to do this")
-	ErrPeerNotUser       = status.Error(codes.PermissionDenied, "peer does not belong to user")
+	ErrGroupNotFound       = status.Error(codes.NotFound, "group not found")
+	ErrPeerGroupNotFound   = status.Error(codes.NotFound, "peer not found in the group")
+	ErrPeerGroupFound      = status.Error(codes.AlreadyExists, "peer already exists in this group already")
+	ErrPeerNotAuthorised   = status.Error(codes.PermissionDenied, "peer is not authorized or not have enough permission to do this")
+	ErrPeerNotUser         = status.Error(codes.PermissionDenied, "peer does not belong to user")
+	ErrInvalidAction       = status.Error(codes.InvalidArgument, "invalid action")
+	ErrJoinRequestNotFound = status.Error(codes.NotFound, "join request not found")
+	ErrPeerNotRecipient    = status.Error(codes.PermissionDenied, "current peer is not the recipient of this request, only recipient can accept/reject this request")
+	ErrInvalidRequestType  = status.Error(codes.InvalidArgument, "invalid request type")
+	ErrPeerNotOwner        = status.Error(codes.PermissionDenied, "current peer is not the owner of this group, only owner can accept/reject join requests")
 )
 
 type GroupServer struct {
@@ -143,6 +148,7 @@ func (g *GroupServer) CreateGroupPeerMembership(
 	return nil, nil
 }
 
+// not required as of now (removed from proto file)
 func (g *GroupServer) GetGroupPeerMembership(
 	ctx context.Context,
 	req *gengroup.GetGroupPeerMembershipRequest,
@@ -161,6 +167,7 @@ func (g *GroupServer) GetGroupPeerMembership(
 	}, nil
 }
 
+// validate invite request from sender peer to recipient peer for a particular group
 func (g *GroupServer) validateInvite(
 	ctx context.Context,
 	req *gengroup.CreateJoin) (string, error) {
@@ -205,6 +212,7 @@ func (g *GroupServer) validateInvite(
 	return peer.PeerID, nil
 }
 
+// validate join request from sender peer to recipient peer for a particular group
 func (g *GroupServer) validateJoinRequest(
 	ctx context.Context,
 	req *gengroup.CreateJoin) (string, error) {
@@ -276,6 +284,161 @@ func (g *GroupServer) CreateJoinRequest(
 	return nil, err
 }
 
+func (g *GroupServer) acceptInvite(ctx context.Context, peerID string, jrq *domain.JoinRequest) error {
+	// first check if the invite req is meant for this peer or not
+	if jrq.RecipientPeerID != peerID {
+		return ErrPeerNotRecipient
+	}
+	if jrq.JoinType != domain.JoinType(gengroup.JoinType_INVITE) {
+		return ErrInvalidRequestType
+	}
+
+	// check if peer already exists in group
+	mem, err := g.groupRepo.GetGroupPeerMembership(ctx, peerID, jrq.GroupID)
+	if err != nil {
+		return err
+	}
+	if mem != nil {
+		return ErrPeerGroupFound
+	}
+
+	return g.groupRepo.UpdateStatusAndCreateMembership(
+		ctx,
+		jrq.RequestID, jrq.GroupID, jrq.RecipientPeerID,
+		domain.JoinStatus(gengroup.INVITE_STATUS_ACCEPTED),
+	)
+}
+
+func (g *GroupServer) rejectInvite(ctx context.Context, peerID string, jrq *domain.JoinRequest) error {
+	// first check if the invite req is meant for this peer or not
+	if jrq.RecipientPeerID != peerID {
+		return ErrPeerNotRecipient
+	}
+
+	if jrq.JoinType != domain.JoinType(gengroup.JoinType_INVITE) {
+		return ErrInvalidRequestType
+	}
+
+	return g.groupRepo.UpdateJoinRequestStatus(ctx,
+		jrq.RequestID,
+		domain.JoinStatus(gengroup.INVITE_STATUS_REJECTED),
+	)
+}
+
+func (g *GroupServer) acceptJoinRequest(ctx context.Context, peerID string, jrq *domain.JoinRequest) error {
+	if jrq.JoinType != domain.JoinType(gengroup.JoinType_JOIN_REQUEST) {
+		return ErrInvalidRequestType
+	}
+
+	if jrq.RecipientPeerID != peerID {
+		return ErrPeerNotRecipient
+	}
+
+	mem, err := g.groupRepo.GetGroupPeerMembership(ctx, jrq.SenderPeerID, jrq.GroupID)
+	if err != nil {
+		return err
+	}
+	if mem != nil {
+		return ErrPeerGroupFound
+	}
+
+	mem, err = g.groupRepo.GetGroupPeerMembership(ctx, jrq.RecipientPeerID, jrq.GroupID)
+	if err != nil {
+		return err
+	}
+	if mem == nil {
+		return ErrPeerGroupNotFound
+	}
+
+	// now check if the current peer is the owner of the group or not
+	if mem.Role != domain.PeerRole(gengroup.PeerRole_OWNER) {
+		return ErrPeerNotOwner
+	}
+
+	return g.groupRepo.UpdateStatusAndCreateMembership(
+		ctx,
+		jrq.RequestID, jrq.GroupID, jrq.SenderPeerID,
+		domain.JoinStatus(gengroup.INVITE_STATUS_ACCEPTED),
+	)
+}
+
+func (g *GroupServer) rejectJoinRequest(ctx context.Context, peerID string, jrq *domain.JoinRequest) error {
+	if jrq.JoinType != domain.JoinType(gengroup.JoinType_JOIN_REQUEST) {
+		return ErrInvalidRequestType
+	}
+
+	if jrq.RecipientPeerID != peerID {
+		return ErrPeerNotRecipient
+	}
+
+	return g.groupRepo.UpdateJoinRequestStatus(ctx,
+		jrq.RequestID,
+		domain.JoinStatus(gengroup.INVITE_STATUS_REJECTED),
+	)
+}
+
+func (g *GroupServer) RespondToJoinRequest(
+	ctx context.Context,
+	req *gengroup.RespondToJoinReqRequest) (*emptypb.Empty, error) {
+	if req.Action != gengroup.Action_ACCEPT && req.Action != gengroup.Action_REJECT {
+		return nil, ErrInvalidAction
+	}
+
+	userID, ok := interceptor.GetUserIDFromContext(ctx)
+	if !ok {
+		return nil, interceptor.ErrUnauthenticated
+	}
+
+	peer, err := g.peerRepo.GetPeerByPeerID(ctx, req.PeerId)
+	if err != nil {
+		return nil, err
+	}
+	if peer == nil {
+		return nil, peer_service.ErrPeerNotFound
+	}
+
+	if peer.UserID != userID {
+		return nil, status.Error(
+			codes.PermissionDenied,
+			"peer belongs to another user",
+		)
+	}
+
+	jrq, err := g.groupRepo.GetJoinRequest(ctx, req.RequestId)
+	if err != nil {
+		return nil, err
+	}
+	if jrq == nil {
+		return nil, ErrJoinRequestNotFound
+	}
+
+	// we have two types of requests , one is invite and other is join request
+	// for invite request the group owner is sending invite to a peer to join the group
+	// for join request the peer send the request to group owner to join the group
+	switch domain.JoinType(jrq.JoinType) {
+	case domain.INVITE:
+		// handle invite request
+		switch req.Action {
+		case gengroup.Action_ACCEPT:
+			err = g.acceptInvite(ctx, req.PeerId, jrq)
+		case gengroup.Action_REJECT:
+			err = g.rejectInvite(ctx, req.PeerId, jrq)
+		}
+	case domain.JOIN_REQUEST:
+		// handle join request
+		switch req.Action {
+		case gengroup.Action_ACCEPT:
+			err = g.acceptJoinRequest(ctx, req.PeerId, jrq)
+		case gengroup.Action_REJECT:
+			err = g.rejectJoinRequest(ctx, req.PeerId, jrq)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return nil, nil
+}
+
 // get join/membership request (invite/join)
 func (g *GroupServer) GetJoinRequest(
 	ctx context.Context,
@@ -298,6 +461,7 @@ func (g *GroupServer) GetJoinRequest(
 	}, nil
 }
 
+// not exposed as a rpc as of now
 // update status
 func (g *GroupServer) UpdateJoinRequestStatus(
 	ctx context.Context,

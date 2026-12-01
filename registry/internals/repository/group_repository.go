@@ -237,6 +237,9 @@ func (r *GroupRepository) GetJoinRequest(
 		&j.RecipientPeerName,
 		&j.JoinType, &j.JoinStatus, &j.CreatedAt,
 	); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil // no join request found with the given ID
+		}
 		return nil, err
 	}
 	return &j, nil
@@ -700,4 +703,54 @@ func (r *GroupRepository) GetPeerSyncSnapshot(ctx context.Context, peerID string
 		return nil, err
 	}
 	return groups, nil
+}
+
+func (r *GroupRepository) UpdateStatusAndCreateMembership(
+	ctx context.Context,
+	requestID int64, localGroupID string,
+	localPeerID string, status domain.JoinStatus) error {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{})
+	if err != nil {
+		return err
+	}
+	query1 := `
+			UPDATE membership_requests
+				SET status = $1
+			WHERE id = $2 AND status = 'PENDING'
+	`
+	rows, err := tx.ExecContext(ctx, query1, status.String(), requestID)
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	if rowsAffected, err := rows.RowsAffected(); err != nil {
+		tx.Rollback()
+		return err
+	} else if rowsAffected == 0 {
+		tx.Rollback()
+		return fmt.Errorf("no pending request found with ID %d", requestID)
+	}
+
+	query2 := "SELECT id FROM peers WHERE peer_id = $1"
+	var peerID int64
+	row := tx.QueryRowContext(ctx, query2, localPeerID)
+	if err := row.Scan(&peerID); err != nil {
+		tx.Rollback()
+		return err
+	}
+	query3 := "SELECT id FROM groups WHERE group_id = $1"
+	var groupID int64
+	row = tx.QueryRowContext(ctx, query3, localGroupID)
+	if err := row.Scan(&groupID); err != nil {
+		tx.Rollback()
+		return err
+	}
+
+	query4 := "INSERT INTO group_peer_membership(group_id,peer_id,role) VALUES($1,$2,$3)"
+	_, err = tx.ExecContext(ctx, query4, groupID, peerID, domain.MEMBER.String())
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
 }

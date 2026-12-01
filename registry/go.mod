@@ -6,7 +6,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/jackc/pgx/v5 v5.11.0
 	github.com/joho/godotenv v1.5.1
-	github.com/uddinArsalan/ferry-proto v0.0.0-20261129122203-ccd182d548c3
+	github.com/uddinArsalan/ferry-proto v0.0.0-20261201152124-a54011aa10bb
 	golang.org/x/crypto v0.57.0
 	google.golang.org/grpc v1.84.0
 	google.golang.org/protobuf v1.36.12
