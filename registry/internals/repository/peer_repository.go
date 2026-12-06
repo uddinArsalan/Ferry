@@ -62,3 +62,30 @@ func (r *PeerRepository) GetPeerByPeerID(ctx context.Context, localPeerID string
 	}
 	return &peer, nil
 }
+
+func (r *PeerRepository) GetPeerByPeerUserID(ctx context.Context, userID int64, localPeerID string) (*domain.Peer, error) {
+	query := `SELECT id, user_id,peer_id, name, port, address FROM peers WHERE user_id = $1 AND peer_id = $2`
+	row := r.db.QueryRowContext(ctx, query, userID, localPeerID)
+	var peer domain.Peer
+	if err := row.Scan(&peer.ID, &peer.UserID, &peer.PeerID, &peer.Name, &peer.Port, &peer.Address); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil // No peer found with the given IDs
+		}
+		return nil, err
+	}
+	return &peer, nil
+}
+
+func (r *PeerRepository) UpdatePeerAddressAndPort(ctx context.Context,
+	peerID, address string,
+	port uint32) error {
+	query := `UPDATE peers 
+	SET address = $1 AND port = $2
+	WHERE peer_id = $3
+	`
+	_, err := r.db.ExecContext(ctx, query, address, port, peerID)
+	if err != nil {
+		return err
+	}
+	return nil
+}

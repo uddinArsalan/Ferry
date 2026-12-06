@@ -25,6 +25,10 @@ func NewWatcher(eventChan chan types.Event) (*Watcher, error) {
 	}, nil
 }
 
+func (w *Watcher) Close() error {
+	return w.watcher.Close()
+}
+
 func (w *Watcher) WatchFile(dirPath string, groupID string) {
 	dirs := make(chan string)
 	go func() {

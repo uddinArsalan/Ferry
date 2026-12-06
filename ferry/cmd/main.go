@@ -11,6 +11,7 @@ import (
 
 	"github.com/uddinArsalan/ferry/cli"
 	"github.com/uddinArsalan/ferry/client"
+	clientinterceptors "github.com/uddinArsalan/ferry/client_interceptors"
 	"github.com/uddinArsalan/ferry/logger/ferry_logger"
 	"github.com/uddinArsalan/ferry/logger/file_logger"
 	"github.com/uddinArsalan/ferry/peers"
@@ -23,14 +24,14 @@ import (
 
 func main() {
 	serverAddr := fmt.Sprintf("127.0.0.1:%d", 5051)
-	g, err := client.NewGRPCClient(serverAddr)
-	if err != nil {
-		log.Fatalf("error initialising grpc client conn %v", err)
-	}
-	authClient := g.NewAuthClient()
-	groupClient := g.NewGroupClient()
-	peerClient := g.NewPeerClient()
-	pm := peers.NewPeerManager()
+
+	ctx, stop := signal.NotifyContext(
+		context.Background(),
+		os.Interrupt,
+		syscall.SIGTERM,
+	)
+	defer stop()
+
 	ferryLogger := ferry_logger.NewFerryLogger()
 
 	fileLogger, err := file_logger.NewFileLogger()
@@ -40,15 +41,27 @@ func main() {
 
 	defer fileLogger.Close()
 
-	ctx, stop := signal.NotifyContext(
-		context.Background(),
-		os.Interrupt,
-		syscall.SIGTERM,
-	)
-	defer stop()
+	authClient, err := client.NewAuthClient(serverAddr)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	refreshInterceptor := clientinterceptors.NewRefreshInterceptor(ctx, fileLogger.GetLogger(), authClient)
+
+	g, err := client.NewGRPCClient(serverAddr, refreshInterceptor.RefreshInterceptor)
+	if err != nil {
+		log.Fatalf("error initialising grpc client conn %v", err)
+	}
+
+	groupClient := g.NewGroupClient()
+	peerClient := g.NewPeerClient()
+	pm, err := peers.NewPeerManager()
+	if err != nil {
+		log.Fatalf("error intialisting peer manager")
+	}
 
 	// syncer of local maps and configuration
-	mapSyncer := mapsync.NewMapSyncer(ctx, fileLogger.GetLogger(), pm, groupClient, 30)
+	mapSyncer := mapsync.NewMapSyncer(ctx, fileLogger.GetLogger(), pm, groupClient, 20)
 	mapSyncer.Run()
 
 	// node initialisation
@@ -66,7 +79,7 @@ func main() {
 	}
 
 	// creating new node
-	node, err := tcp.NewNode(ctx, privKey, pm, eventChan, 20, fileLogger.GetLogger())
+	node, err := tcp.NewNode(ctx, privKey, pm, eventChan, 30, fileLogger.GetLogger())
 
 	if err != nil {
 		log.Fatal(err)
@@ -74,7 +87,11 @@ func main() {
 	node.Start()
 
 	cli := cli.NewCli(ctx, ferryLogger.GetLogger(), authClient, groupClient, peerClient, pm, node, watcher)
+	cli.Start()
 	cli.TakeUserParams()
+
+	// here we delebirately stop so when user do exit from cli other things also close
+	stop()
 
 	<-ctx.Done()
 
@@ -82,4 +99,15 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	err = g.Close()
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	err = watcher.Close()
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	close(eventChan)
 }

@@ -26,6 +26,7 @@ func main() {
 		log.Fatal("Error loading .env file")
 	}
 	db, err := db.NewDB()
+
 	if err != nil {
 		log.Fatalf("Error initialising db connection %v", err.Error())
 	}
@@ -50,7 +51,7 @@ func main() {
 	peerRepo := repository.NewPeerRepository(db)
 	groupRepo := repository.NewGroupRepository(db)
 
-	groupServer := group.NewGroupServer(groupRepo)
+	groupServer := group.NewGroupServer(groupRepo, peerRepo)
 	peerServer := peer.NewPeerService(peerRepo)
 	authServer := auth.NewAuthService(authRepo, passwordStore, tokenStore)
 
