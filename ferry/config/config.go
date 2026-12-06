@@ -12,7 +12,7 @@ type LocalDirConfig struct {
 	LocalDir string `yaml:"local_dir"`
 }
 
-func SaveLocalDir(lc LocalDirConfig) error {
+func SaveLocalDir(peerID string, lc LocalDirConfig) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -20,7 +20,7 @@ func SaveLocalDir(lc LocalDirConfig) error {
 	if err := os.MkdirAll(lc.LocalDir, 0700); err != nil {
 		return err
 	}
-	configDir := filepath.Join(home, ".ferry", "config", "group")
+	configDir := filepath.Join(home, ".ferry", "config", "group", peerID)
 	if err := os.MkdirAll(configDir, 0755); err != nil {
 		return err
 	}
@@ -32,14 +32,14 @@ func SaveLocalDir(lc LocalDirConfig) error {
 	return os.WriteFile(path, data, 0600)
 }
 
-func GetLocalDirs() (map[string]string, error) {
+func GetLocalDirs(peerID string) (map[string]string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
 	// map of group id to local_dir
 	localDirMap := make(map[string]string)
-	configDir := filepath.Join(home, ".ferry", "config", "group")
+	configDir := filepath.Join(home, ".ferry", "config", "group", peerID)
 	files, err := os.ReadDir(configDir)
 	if err != nil {
 		if os.IsNotExist(err) {

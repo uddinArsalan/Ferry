@@ -1,3 +1,6 @@
 ferry
 root
 app.log
+
+.env
+root-b

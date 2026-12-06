@@ -143,7 +143,7 @@ func (r *GroupRepository) CreateGroupPeerMembership(
 		return err
 	}
 	query := "INSERT INTO group_peer_membership(group_id,peer_id,role) VALUES($1,$2,$3)"
-	_, err = r.db.ExecContext(ctx, query, dbIDs.GroupID, dbIDs.PeerID, role.String())
+	_, err = r.db.ExecContext(ctx, query, dbIDs.GroupID, dbIDs.PeerID, role)
 	if err != nil {
 		return err
 	}
@@ -196,7 +196,7 @@ func (r *GroupRepository) CreateJoinRequest(
 	}
 	query := `INSERT INTO membership_requests(group_id,sender_peer_id,recipient_peer_id,type) 
 				VALUES($1,$2,$3,$4)`
-	_, err := r.db.ExecContext(ctx, query, groupID, senderPeerID, recipientPeerID, joinType.String())
+	_, err := r.db.ExecContext(ctx, query, groupID, senderPeerID, recipientPeerID, joinType)
 	if err != nil {
 		return err
 	}
@@ -254,7 +254,7 @@ func (r *GroupRepository) UpdateJoinRequestStatus(
 				SET status = $1
 			WHERE id = $2
 	`
-	_, err := r.db.ExecContext(ctx, query, status.String(), requestID)
+	_, err := r.db.ExecContext(ctx, query, status, requestID)
 	if err != nil {
 		return err
 	}
@@ -288,8 +288,8 @@ func (r *GroupRepository) GetAllPendingInvites(
 	rows, err := r.db.QueryContext(
 		ctx,
 		query, peerID,
-		domain.PENDING.String(),
-		domain.INVITE.String())
+		domain.PENDING,
+		domain.INVITE)
 	if err != nil {
 		return []domain.JoinRequest{}, err
 	}
@@ -349,8 +349,8 @@ func (r *GroupRepository) GetGroupPendingInvite(
 	row := r.db.QueryRowContext(
 		ctx,
 		query, peerID, groupID,
-		domain.PENDING.String(),
-		domain.INVITE.String())
+		domain.PENDING,
+		domain.INVITE)
 	if err := row.Scan(
 		&groupPendingRequest.RequestID,
 		&groupPendingRequest.GroupID,
@@ -396,8 +396,8 @@ func (r *GroupRepository) GetAllPendingJoinRequestsBySender(
 	rows, err := r.db.QueryContext(
 		ctx,
 		query, peerID,
-		domain.PENDING.String(),
-		domain.JOIN_REQUEST.String())
+		domain.PENDING,
+		domain.JOIN_REQUEST)
 	if err != nil {
 		return []domain.JoinRequest{}, err
 	}
@@ -456,8 +456,8 @@ func (r *GroupRepository) GetAllPendingJoinRequestsForOwner(
 	rows, err := r.db.QueryContext(
 		ctx,
 		query, peerID,
-		domain.PENDING.String(),
-		domain.JOIN_REQUEST.String())
+		domain.PENDING,
+		domain.JOIN_REQUEST)
 	if err != nil {
 		return []domain.JoinRequest{}, err
 	}
@@ -519,8 +519,8 @@ func (r *GroupRepository) GetGroupPendingJoinRequestsForOwner(
 	rows, err := r.db.QueryContext(
 		ctx,
 		query, peerID, groupID,
-		domain.PENDING.String(),
-		domain.JOIN_REQUEST.String())
+		domain.PENDING,
+		domain.JOIN_REQUEST)
 	if err != nil {
 		return []domain.JoinRequest{}, err
 	}
@@ -583,8 +583,8 @@ func (r *GroupRepository) GetGroupPendingJoinRequestsBySender(
 	row := r.db.QueryRowContext(
 		ctx,
 		query, peerID, groupID,
-		domain.PENDING.String(),
-		domain.JOIN_REQUEST.String())
+		domain.PENDING,
+		domain.JOIN_REQUEST)
 	if err := row.Scan(
 		&groupPendingRequest.RequestID,
 		&groupPendingRequest.GroupID,
@@ -614,7 +614,7 @@ func (r *GroupRepository) GetGroupRolePeerID(ctx context.Context, role domain.Pe
 				   	WHERE g.group_id = $1
 						AND m.role = $2
 	`
-	row := r.db.QueryRowContext(ctx, query, groupID, role.String())
+	row := r.db.QueryRowContext(ctx, query, groupID, role)
 	var peerID string
 	if err := row.Scan(&peerID); err != nil {
 		return "", err
@@ -718,7 +718,7 @@ func (r *GroupRepository) UpdateStatusAndCreateMembership(
 				SET status = $1
 			WHERE id = $2 AND status = 'PENDING'
 	`
-	rows, err := tx.ExecContext(ctx, query1, status.String(), requestID)
+	rows, err := tx.ExecContext(ctx, query1, status, requestID)
 	if err != nil {
 		tx.Rollback()
 		return err
@@ -747,7 +747,7 @@ func (r *GroupRepository) UpdateStatusAndCreateMembership(
 	}
 
 	query4 := "INSERT INTO group_peer_membership(group_id,peer_id,role) VALUES($1,$2,$3)"
-	_, err = tx.ExecContext(ctx, query4, groupID, peerID, domain.MEMBER.String())
+	_, err = tx.ExecContext(ctx, query4, groupID, peerID, domain.MEMBER)
 	if err != nil {
 		tx.Rollback()
 		return err

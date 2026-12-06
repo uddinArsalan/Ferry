@@ -5,7 +5,7 @@ go 1.26.3
 require (
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/libp2p/go-libp2p v0.51.0
-	github.com/uddinArsalan/ferry-proto v0.0.0-20261201152124-a54011aa10bb
+	github.com/uddinArsalan/ferry-proto v0.0.0-20261203210400-aa35494e5cec
 	github.com/zalando/go-keyring v0.2.8
 	golang.org/x/oauth2 v0.36.0
 	golang.org/x/term v0.45.0

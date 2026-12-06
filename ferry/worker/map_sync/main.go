@@ -78,7 +78,7 @@ func (ms MapSyncWorker) refresh() error {
 	ms.updatePeerGroup(currPeerID, g)
 
 	// update groups
-	err = ms.updateGroups(g)
+	err = ms.updateGroups(currPeerID, g)
 	if err != nil {
 		return err
 	}
@@ -97,8 +97,8 @@ func (ms MapSyncWorker) updatePeerGroup(peerID string, groups *group.SnapshotRes
 	ms.pm.UpdatePeerGroup(peersGroupMap)
 }
 
-func (ms MapSyncWorker) updateGroups(groups *group.SnapshotResponse) error {
-	localDirs, err := config.GetLocalDirs()
+func (ms MapSyncWorker) updateGroups(currPeerID string, groups *group.SnapshotResponse) error {
+	localDirs, err := config.GetLocalDirs(currPeerID)
 	if err != nil {
 		return err
 	}

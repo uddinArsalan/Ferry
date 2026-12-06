@@ -1,6 +1,7 @@
 package keyring
 
 import (
+	"os"
 	"strconv"
 
 	"github.com/zalando/go-keyring"
@@ -8,7 +9,7 @@ import (
 )
 
 var (
-	service = "ferry"
+	service = os.Getenv("FERRY_KEYRING_SERVICE")
 )
 
 type AuthResponse interface {

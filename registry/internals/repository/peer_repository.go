@@ -75,3 +75,17 @@ func (r *PeerRepository) GetPeerByPeerUserID(ctx context.Context, userID int64, 
 	}
 	return &peer, nil
 }
+
+func (r *PeerRepository) UpdatePeerAddressAndPort(ctx context.Context,
+	peerID, address string,
+	port uint32) error {
+	query := `UPDATE peers 
+	SET address = $1 AND port = $2
+	WHERE peer_id = $3
+	`
+	_, err := r.db.ExecContext(ctx, query, address, port, peerID)
+	if err != nil {
+		return err
+	}
+	return nil
+}

@@ -97,7 +97,7 @@ func (c *Cli) getAvailableCommands() map[string]Command {
 		"start": {
 			Name:        "start",
 			Description: "start syncing configured groups",
-			Callback:    c.start,
+			Callback:    c.Start,
 		},
 		"refresh": {
 			Name:        "refresh",
@@ -393,7 +393,7 @@ func (c *Cli) createGroup() {
 	}
 
 	// need to persist (groupid,local_dir) so if client disconnects and connect again
-	err = config.SaveLocalDir(config.LocalDirConfig{
+	err = config.SaveLocalDir(currPeerID, config.LocalDirConfig{
 		GroupID:  groupID,
 		LocalDir: localDir,
 	})
@@ -451,6 +451,9 @@ func (c *Cli) listGroups() {
 // but as far as registry is updated we are ok as we will update
 // periodically
 func (c *Cli) initPeer() error {
+	// if user is not logged in we have to let user login first when
+	// ferry is initialised (in case its user first time or refresh token expires)
+	// as we support silence refreshing of tokens
 	authContext, err := AuthContext()
 	if err != nil {
 		return fmt.Errorf("get authentication: %w", err)
@@ -460,9 +463,19 @@ func (c *Cli) initPeer() error {
 	if err != nil {
 		return fmt.Errorf("get local peer ID: %w", err)
 	}
+	ln := c.server.GetAddrsAndPort()
+	if len(ln) < 2 {
+		return fmt.Errorf("get peer address and port: unexpected address %q", ln)
+	}
+	address := ln[0]
+	port, err := strconv.ParseUint(ln[1], 10, 32)
+	if err != nil {
+		return fmt.Errorf("parse peer port %q: %w", ln[1], err)
+	}
 	existingPeer, err := c.peerClient.GetPeer(c.ctx, &peer.GetPeerRequest{
 		PeerId: peerID,
 	}, authContext)
+
 	if err != nil {
 		if status.Code(err) != codes.NotFound {
 			return fmt.Errorf("look up peer: %w", err)
@@ -475,15 +488,7 @@ func (c *Cli) initPeer() error {
 			c.l.Println("Peer name is required.")
 			return nil
 		}
-		ln := c.server.GetAddrsAndPort()
-		if len(ln) < 2 {
-			return fmt.Errorf("get peer address and port: unexpected address %q", ln)
-		}
-		address := ln[0]
-		port, err := strconv.ParseUint(ln[1], 10, 32)
-		if err != nil {
-			return fmt.Errorf("parse peer port %q: %w", ln[1], err)
-		}
+
 		_, err = c.peerClient.RegisterPeer(c.ctx, &peer.RegisterPeerRequest{
 			Name:    name,
 			Address: address,
@@ -516,6 +521,14 @@ func (c *Cli) initPeer() error {
 				)
 			}
 			return fmt.Errorf("check peer ownership: %w", err)
+		}
+		_, err := c.peerClient.UpdatePeerAddressAndPort(c.ctx, &peer.UpdatePeerRequest{
+			PeerId:  peerID,
+			Address: address,
+			Port:    uint32(port),
+		}, authContext)
+		if err != nil {
+			return fmt.Errorf("update peer address and port: %w", err)
 		}
 		c.pm.AddPeer(peerID, existingPeer.Name, existingPeer.Address, existingPeer.Port)
 		c.l.Printf("Ferry is already initialized. Peer ID = %v", peerID)
@@ -615,11 +628,11 @@ func (c *Cli) getAllPendingInvites() {
 		return
 	}
 	for _, invite := range pendingInvites.PendingInviteRequests {
-		c.l.Printf(
-			`Invite Req : %v\n
-			Group Name : %v\n
-			Sender Peer Name : %v\n\n
-			`,
+		c.l.Printf(`Invite Request:
+  Request ID: %v
+  Group Name: %v
+  Sender Peer Name: %v
+`,
 			invite.RequestId,
 			invite.GroupName,
 			invite.SenderPeerName,
@@ -723,7 +736,7 @@ func (c *Cli) acceptInvite() {
 	}
 
 	// need to persist (grpid,local_dir) so if client disconnects and connect again
-	err = config.SaveLocalDir(config.LocalDirConfig{
+	err = config.SaveLocalDir(currPeerID, config.LocalDirConfig{
 		GroupID:  req.GroupId,
 		LocalDir: localDir,
 	})
@@ -882,7 +895,7 @@ func (c *Cli) acceptJoin() {
 	}
 
 	// need to persist (grpid,local_dir) so if client disconnects and connect again
-	err = config.SaveLocalDir(config.LocalDirConfig{
+	err = config.SaveLocalDir(currPeerID, config.LocalDirConfig{
 		GroupID:  req.GroupId,
 		LocalDir: localDir,
 	})
@@ -985,19 +998,18 @@ func (c *Cli) commandArg(index int) string {
 	return c.commandArgs[index]
 }
 
-func (c *Cli) start() error {
+func (c *Cli) Start() error {
 	err := c.initPeer()
 	if err != nil {
 		return fmt.Errorf("initialize peer: %w", err)
 	}
-	localDirMap, err := config.GetLocalDirs()
-	if err != nil {
-		return fmt.Errorf("read local directory config: %w", err)
-	}
 	currPeerID, err := c.pm.GetPeerId()
 	if err != nil {
-		c.reportError("get local peer ID", err)
-		return fmt.Errorf("initialisation err")
+		return fmt.Errorf("get local peer ID: %w", err)
+	}
+	localDirMap, err := config.GetLocalDirs(currPeerID)
+	if err != nil {
+		return fmt.Errorf("read local directory config: %w", err)
 	}
 	for groupID, localDir := range localDirMap {
 		err = c.pm.AddPeerToGroup(currPeerID, groupID, localDir)

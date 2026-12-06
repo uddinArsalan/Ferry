@@ -61,7 +61,7 @@ func main() {
 	}
 
 	// syncer of local maps and configuration
-	mapSyncer := mapsync.NewMapSyncer(ctx, fileLogger.GetLogger(), pm, groupClient, 30)
+	mapSyncer := mapsync.NewMapSyncer(ctx, fileLogger.GetLogger(), pm, groupClient, 20)
 	mapSyncer.Run()
 
 	// node initialisation
@@ -79,7 +79,7 @@ func main() {
 	}
 
 	// creating new node
-	node, err := tcp.NewNode(ctx, privKey, pm, eventChan, 20, fileLogger.GetLogger())
+	node, err := tcp.NewNode(ctx, privKey, pm, eventChan, 30, fileLogger.GetLogger())
 
 	if err != nil {
 		log.Fatal(err)
@@ -87,6 +87,7 @@ func main() {
 	node.Start()
 
 	cli := cli.NewCli(ctx, ferryLogger.GetLogger(), authClient, groupClient, peerClient, pm, node, watcher)
+	cli.Start()
 	cli.TakeUserParams()
 
 	// here we delebirately stop so when user do exit from cli other things also close

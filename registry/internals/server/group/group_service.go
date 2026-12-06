@@ -162,7 +162,7 @@ func (g *GroupServer) GetGroupPeerMembership(
 	return &gengroup.GetGroupPeerMembershipResponse{
 		PeerId:   mem.PeerID,
 		GroupId:  mem.GroupID,
-		Role:     gengroup.PeerRole(mem.Role),
+		Role:     mem.Role.ToPeerRole(),
 		JoinedAt: timestamppb.New(mem.JoinedAt),
 	}, nil
 }
@@ -179,7 +179,7 @@ func (g *GroupServer) validateInvite(
 	if mem == nil {
 		return "", ErrPeerGroupNotFound
 	}
-	if mem.Role != domain.PeerRole(gengroup.PeerRole_ADMIN) && mem.Role != domain.PeerRole(gengroup.PeerRole_OWNER) {
+	if mem.Role != domain.ADMIN && mem.Role != domain.OWNER {
 		return "", ErrPeerNotAuthorised
 	}
 
@@ -261,16 +261,16 @@ func (g *GroupServer) CreateJoinRequest(
 	var (
 		recipientPeerID string
 	)
-	switch domain.JoinType(req.Type) {
-	case domain.INVITE:
+	switch req.Type {
+	case gengroup.JoinType_INVITE:
 		recipientPeerID, err = g.validateInvite(ctx, req)
-	case domain.JOIN_REQUEST:
+	case gengroup.JoinType_JOIN_REQUEST:
 		recipientPeerID, err = g.validateJoinRequest(ctx, req)
 		if err != nil {
 			return nil, err
 		}
 	default:
-		return nil, status.Error(codes.InvalidArgument, "invalid request type")
+		return nil, ErrInvalidRequestType
 	}
 	if err != nil {
 		return nil, err
@@ -279,7 +279,7 @@ func (g *GroupServer) CreateJoinRequest(
 		req.GroupId,
 		req.SenderPeerId,
 		recipientPeerID,
-		domain.JoinType(req.Type),
+		domain.JoinType(req.Type.String()),
 	)
 	return nil, err
 }
@@ -289,7 +289,7 @@ func (g *GroupServer) acceptInvite(ctx context.Context, peerID string, jrq *doma
 	if jrq.RecipientPeerID != peerID {
 		return ErrPeerNotRecipient
 	}
-	if jrq.JoinType != domain.JoinType(gengroup.JoinType_INVITE) {
+	if jrq.JoinType != domain.INVITE {
 		return ErrInvalidRequestType
 	}
 
@@ -305,7 +305,7 @@ func (g *GroupServer) acceptInvite(ctx context.Context, peerID string, jrq *doma
 	return g.groupRepo.UpdateStatusAndCreateMembership(
 		ctx,
 		jrq.RequestID, jrq.GroupID, jrq.RecipientPeerID,
-		domain.JoinStatus(gengroup.INVITE_STATUS_ACCEPTED),
+		domain.ACCEPTED,
 	)
 }
 
@@ -315,7 +315,7 @@ func (g *GroupServer) rejectInvite(ctx context.Context, peerID string, jrq *doma
 		return ErrPeerNotRecipient
 	}
 
-	if jrq.JoinType != domain.JoinType(gengroup.JoinType_INVITE) {
+	if jrq.JoinType != domain.INVITE {
 		return ErrInvalidRequestType
 	}
 
@@ -326,7 +326,7 @@ func (g *GroupServer) rejectInvite(ctx context.Context, peerID string, jrq *doma
 }
 
 func (g *GroupServer) acceptJoinRequest(ctx context.Context, peerID string, jrq *domain.JoinRequest) error {
-	if jrq.JoinType != domain.JoinType(gengroup.JoinType_JOIN_REQUEST) {
+	if jrq.JoinType != domain.JOIN_REQUEST {
 		return ErrInvalidRequestType
 	}
 
@@ -363,7 +363,7 @@ func (g *GroupServer) acceptJoinRequest(ctx context.Context, peerID string, jrq 
 }
 
 func (g *GroupServer) rejectJoinRequest(ctx context.Context, peerID string, jrq *domain.JoinRequest) error {
-	if jrq.JoinType != domain.JoinType(gengroup.JoinType_JOIN_REQUEST) {
+	if jrq.JoinType != domain.JOIN_REQUEST {
 		return ErrInvalidRequestType
 	}
 
@@ -415,7 +415,7 @@ func (g *GroupServer) RespondToJoinRequest(
 	// we have two types of requests , one is invite and other is join request
 	// for invite request the group owner is sending invite to a peer to join the group
 	// for join request the peer send the request to group owner to join the group
-	switch domain.JoinType(jrq.JoinType) {
+	switch jrq.JoinType {
 	case domain.INVITE:
 		// handle invite request
 		switch req.Action {
@@ -452,12 +452,12 @@ func (g *GroupServer) GetJoinRequest(
 		RequestId:         j.RequestID,
 		GroupId:           j.GroupID,
 		GroupName:         j.GroupName,
-		Type:              gengroup.JoinType(j.JoinType),
+		Type:              j.JoinType.ToJoinType(),
 		SenderPeerId:      j.SenderPeerID,
 		SenderPeerName:    j.SenderPeerName,
 		RecipientPeerId:   j.RecipientPeerID,
 		RecipientPeerName: j.RecipientPeerName,
-		Status:            gengroup.INVITE_STATUS(j.JoinStatus),
+		Status:            j.JoinStatus.ToJoinStatus(),
 	}, nil
 }
 
@@ -493,12 +493,12 @@ func (g *GroupServer) GetAllPendingInvites(
 				RequestId:         request.RequestID,
 				GroupId:           request.GroupID,
 				GroupName:         request.GroupName,
-				Type:              gengroup.JoinType(request.JoinType),
+				Type:              request.JoinType.ToJoinType(),
 				SenderPeerId:      request.SenderPeerID,
 				SenderPeerName:    request.SenderPeerName,
 				RecipientPeerId:   request.RecipientPeerID,
 				RecipientPeerName: request.RecipientPeerName,
-				Status:            gengroup.INVITE_STATUS(request.JoinStatus),
+				Status:            request.JoinStatus.ToJoinStatus(),
 			})
 	}
 	return &gengroup.PendingInviteResponse{
@@ -521,12 +521,12 @@ func (g *GroupServer) GetAllPendingJoinRequestsBySender(
 				RequestId:         request.RequestID,
 				GroupId:           request.GroupID,
 				GroupName:         request.GroupName,
-				Type:              gengroup.JoinType(request.JoinType),
+				Type:              request.JoinType.ToJoinType(),
 				SenderPeerId:      request.SenderPeerID,
 				SenderPeerName:    request.SenderPeerName,
 				RecipientPeerId:   request.RecipientPeerID,
 				RecipientPeerName: request.RecipientPeerName,
-				Status:            gengroup.INVITE_STATUS(request.JoinStatus),
+				Status:            request.JoinStatus.ToJoinStatus(),
 			})
 	}
 	return &gengroup.PendingJoinResponse{
@@ -549,12 +549,12 @@ func (g *GroupServer) GetAllPendingJoinRequestsForOwner(
 				RequestId:         request.RequestID,
 				GroupId:           request.GroupID,
 				GroupName:         request.GroupName,
-				Type:              gengroup.JoinType(request.JoinType),
+				Type:              request.JoinType.ToJoinType(),
 				SenderPeerId:      request.SenderPeerID,
 				SenderPeerName:    request.SenderPeerName,
 				RecipientPeerId:   request.RecipientPeerID,
 				RecipientPeerName: request.RecipientPeerName,
-				Status:            gengroup.INVITE_STATUS(request.JoinStatus),
+				Status:            request.JoinStatus.ToJoinStatus(),
 			})
 	}
 	return &gengroup.PendingJoinResponse{
@@ -581,8 +581,8 @@ func (g *GroupServer) GetGroupPendingInvite(
 		SenderPeerName:    pendingGroupRequest.SenderPeerName,
 		RecipientPeerId:   pendingGroupRequest.RecipientPeerID,
 		RecipientPeerName: pendingGroupRequest.RecipientPeerName,
-		Type:              gengroup.JoinType(pendingGroupRequest.JoinType),
-		Status:            gengroup.INVITE_STATUS(pendingGroupRequest.JoinStatus),
+		Type:              pendingGroupRequest.JoinType.ToJoinType(),
+		Status:            pendingGroupRequest.JoinStatus.ToJoinStatus(),
 	}, nil
 }
 
@@ -605,8 +605,8 @@ func (g *GroupServer) GetGroupPendingJoinRequestsBySender(
 		SenderPeerName:    pendingGroupRequest.SenderPeerName,
 		RecipientPeerId:   pendingGroupRequest.RecipientPeerID,
 		RecipientPeerName: pendingGroupRequest.RecipientPeerName,
-		Type:              gengroup.JoinType(pendingGroupRequest.JoinType),
-		Status:            gengroup.INVITE_STATUS(pendingGroupRequest.JoinStatus),
+		Type:              pendingGroupRequest.JoinType.ToJoinType(),
+		Status:            pendingGroupRequest.JoinStatus.ToJoinStatus(),
 	}, nil
 }
 
@@ -628,12 +628,12 @@ func (g *GroupServer) GetGroupPendingJoinRequestsForOwner(
 				RequestId:         request.RequestID,
 				GroupId:           request.GroupID,
 				GroupName:         request.GroupName,
-				Type:              gengroup.JoinType(request.JoinType),
+				Type:              request.JoinType.ToJoinType(),
 				SenderPeerId:      request.SenderPeerID,
 				SenderPeerName:    request.SenderPeerName,
 				RecipientPeerId:   request.RecipientPeerID,
 				RecipientPeerName: request.RecipientPeerName,
-				Status:            gengroup.INVITE_STATUS(request.JoinStatus),
+				Status:            request.JoinStatus.ToJoinStatus(),
 			})
 	}
 	return &gengroup.PendingJoinResponse{

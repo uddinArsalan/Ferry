@@ -114,3 +114,15 @@ func (p *PeerService) CheckPeerOwnership(ctx context.Context, req *genpeer.Check
 		LastSeen: timestamppb.New(peer.LastSeen),
 	}, nil
 }
+
+func (p *PeerService) UpdatePeerAddressAndPort(
+	ctx context.Context,
+	req *genpeer.UpdatePeerRequest) (*emptypb.Empty, error) {
+	err := p.peerRepo.UpdatePeerAddressAndPort(
+		ctx,
+		req.PeerId, req.Address, req.Port)
+	if err != nil {
+		return nil, err
+	}
+	return nil, nil
+}

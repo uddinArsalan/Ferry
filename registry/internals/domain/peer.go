@@ -1,6 +1,7 @@
 package domain
 
 import (
+	gengroup "github.com/uddinArsalan/ferry-proto/group"
 	"time"
 )
 
@@ -14,22 +15,25 @@ type Peer struct {
 	LastSeen time.Time `json:"last_seen"`
 }
 
-type PeerRole int
+type PeerRole string
 
 const (
-	OWNER PeerRole = iota
-	ADMIN
-	MEMBER
+	OWNER  PeerRole = "OWNER"
+	ADMIN  PeerRole = "ADMIN"
+	MEMBER PeerRole = "MEMBER"
 )
 
-var roleMap = map[PeerRole]string{
-	OWNER:  "OWNER",
-	ADMIN:  "ADMIN",
-	MEMBER: "MEMBER",
-}
-
-func (r PeerRole) String() string {
-	return roleMap[r]
+func (pr *PeerRole) ToPeerRole() gengroup.PeerRole {
+	switch *pr {
+	case OWNER:
+		return gengroup.PeerRole_OWNER
+	case ADMIN:
+		return gengroup.PeerRole_ADMIN
+	case MEMBER:
+		return gengroup.PeerRole_MEMBER
+	default:
+		return -1
+	}
 }
 
 type PeerGroupMembership struct {
