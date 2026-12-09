@@ -187,6 +187,8 @@ github.com/uddinArsalan/ferry-proto v0.0.0-20261201152124-a54011aa10bb h1:v13U3C
 github.com/uddinArsalan/ferry-proto v0.0.0-20261201152124-a54011aa10bb/go.mod h1:8kaZTLGB5jS4mxcgP/YU7U7sOo8u1a4KAEKOyMnPgVQ=
 github.com/uddinArsalan/ferry-proto v0.0.0-20261203210400-aa35494e5cec h1:kWDid3wbq90bD1v9m6HV1VgFFuoxJmFaiwhiVSMkQ/g=
 github.com/uddinArsalan/ferry-proto v0.0.0-20261203210400-aa35494e5cec/go.mod h1:8kaZTLGB5jS4mxcgP/YU7U7sOo8u1a4KAEKOyMnPgVQ=
+github.com/uddinArsalan/ferry-proto v0.0.0-20261209122645-a782df4a46a9 h1:0EqNZ+VI8z0uV/oUG7bNNOI+r5YylYSO7pr+7Fkv2no=
+github.com/uddinArsalan/ferry-proto v0.0.0-20261209122645-a782df4a46a9/go.mod h1:8kaZTLGB5jS4mxcgP/YU7U7sOo8u1a4KAEKOyMnPgVQ=
 github.com/wlynxg/anet v0.0.5 h1:J3VJGi1gvo0JwZ/P1/Yc/8p63SoW98B5dHkYDmpgvvU=
 github.com/wlynxg/anet v0.0.5/go.mod h1:eay5PRQr7fIVAMbTbchTnO9gG65Hg/uYGdc7mguHxoA=
 github.com/zalando/go-keyring v0.2.8 h1:6sD/Ucpl7jNq10rM2pgqTs0sZ9V3qMrqfIIy5YPccHs=

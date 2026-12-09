@@ -106,7 +106,7 @@ func (p *PeerManager) UpdateGroups(groups map[string]*types.SyncGroup) {
 	p.mu.Unlock()
 }
 
-func (p *PeerManager) AddPeerToGroup(peerID string, groupID, localDir string) error {
+func (p *PeerManager) AddPeerToGroup(peerID, groupID, localDir string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	group, ok := p.groups[groupID]

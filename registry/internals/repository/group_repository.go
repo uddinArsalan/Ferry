@@ -18,11 +18,33 @@ func NewGroupRepository(db *sql.DB) *GroupRepository {
 	return &GroupRepository{db: db}
 }
 
-func (r *GroupRepository) CreateGroup(ctx context.Context, localGroupID, name string, userID int64) (int64, error) {
-	query := `INSERT INTO groups (name,group_id,user_id) VALUES ($1,$2,$3) RETURNING id`
+func (r *GroupRepository) CreateGroupAndAddCurrPeer(ctx context.Context, localGroupID, name, localPeerID string, userID int64) (int64, error) {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{})
+	if err != nil {
+		return -1, nil
+	}
+	query1 := `INSERT INTO groups (name,group_id,user_id) VALUES ($1,$2,$3) RETURNING id`
 	// this represent db table pk
 	var groupID int64
-	if err := r.db.QueryRowContext(ctx, query, name, localGroupID, userID).Scan(&groupID); err != nil {
+	if err := tx.QueryRowContext(ctx, query1, name, localGroupID, userID).Scan(&groupID); err != nil {
+		tx.Rollback()
+		return -1, err
+	}
+	query2 := "SELECT id FROM peers WHERE peer_id = $1"
+	var peerID int64
+	row := tx.QueryRowContext(ctx, query2, localPeerID)
+	if err := row.Scan(&peerID); err != nil {
+		tx.Rollback()
+		return -1, err
+	}
+	query3 := "INSERT INTO group_peer_membership(group_id,peer_id,role) VALUES($1,$2,$3)"
+	_, err = tx.ExecContext(ctx, query3, groupID, peerID, domain.OWNER)
+	if err != nil {
+		tx.Rollback()
+		return -1, err
+	}
+	err = tx.Commit()
+	if err != nil {
 		return -1, err
 	}
 	return groupID, nil
