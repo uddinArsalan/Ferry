@@ -12,7 +12,7 @@ import (
 )
 
 func NewId() (string, error) {
-	bytes := make([]byte, 32)
+	bytes := make([]byte, 16)
 	if _, err := rand.Read(bytes); err != nil {
 		return "", err
 	}

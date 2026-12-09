@@ -356,12 +356,6 @@ func (c *Cli) createGroup() {
 		c.reportError("create group ID", err)
 		return
 	}
-	_, err = c.groupClient.CreateGroup(c.ctx,
-		&group.CreateGroupRequest{GroupId: groupID, Name: name}, authContext)
-	if err != nil {
-		c.reportError("create group on server", err)
-		return
-	}
 
 	currPeerID, err := c.pm.GetPeerId()
 	if err != nil {
@@ -369,16 +363,13 @@ func (c *Cli) createGroup() {
 		return
 	}
 
-	_, err = c.groupClient.CreateGroupPeerMembership(c.ctx, &group.CreateGroupPeerMembershipRequest{
-		GroupId: groupID,
-		PeerId:  currPeerID,
-		Role:    group.PeerRole_OWNER,
-	}, authContext)
-
+	_, err = c.groupClient.CreateGroup(c.ctx,
+		&group.CreateGroupRequest{GroupId: groupID, Name: name, PeerId: currPeerID}, authContext)
 	if err != nil {
-		c.reportError("add local peer to group", err)
+		c.reportError("create group on server", err)
 		return
 	}
+
 	c.pm.AddGroup(groupID, name)
 
 	localDir, err := c.readInput("Enter the local directory to sync:")

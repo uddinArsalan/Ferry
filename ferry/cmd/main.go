@@ -111,3 +111,12 @@ func main() {
 
 	close(eventChan)
 }
+
+// Watch a folder and print file change events
+// Hash a file and store the hash
+// Compare two directory snapshots and list the differences
+// Send one file from device A to device B
+// Send it in chunks, with retry on failure
+// Two-way sync, then conflict handling
+
+// first we are checking for events possible events is
