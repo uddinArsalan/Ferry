@@ -13,9 +13,11 @@ import (
 	"github.com/uddinArsalan/ferry-proto/auth"
 	"github.com/uddinArsalan/ferry-proto/group"
 	"github.com/uddinArsalan/ferry-proto/peer"
+	"github.com/uddinArsalan/ferry/chunker"
 	"github.com/uddinArsalan/ferry/config"
 	"github.com/uddinArsalan/ferry/keyring"
 	"github.com/uddinArsalan/ferry/peers"
+	"github.com/uddinArsalan/ferry/sqlite"
 	"github.com/uddinArsalan/ferry/tcp"
 	"github.com/uddinArsalan/ferry/utils"
 	"github.com/uddinArsalan/ferry/watcher"
@@ -36,6 +38,8 @@ type Cli struct {
 	server      *tcp.Node
 	watcher     *watcher.Watcher
 	commandArgs []string
+	chunker     chunker.Chunker
+	sqliteDB    *sqlite.DB
 }
 
 type Command struct {
@@ -53,6 +57,8 @@ func NewCli(
 	pm *peers.PeerManager,
 	server *tcp.Node,
 	watcher *watcher.Watcher,
+	chunker chunker.Chunker,
+	sqliteDB *sqlite.DB,
 ) Cli {
 	return Cli{
 		ctx:         ctx,
@@ -65,6 +71,8 @@ func NewCli(
 		server:      server,
 		sc:          bufio.NewScanner(os.Stdin),
 		watcher:     watcher,
+		chunker:     chunker,
+		sqliteDB:    sqliteDB,
 	}
 }
 
@@ -400,6 +408,26 @@ func (c *Cli) createGroup() {
 	go c.watcher.WatchFile(localDir, groupID)
 
 	c.l.Printf("Group created successfully Group ID = %v\n", groupID)
+}
+
+func (c *Cli) chunkAndHashFile(filePath string) {
+
+	hashFile, err := c.chunker.HashFile(filePath)
+	if err != nil {
+		c.reportError("error hashing file", err)
+		return
+	}
+	chunks, err := c.chunker.ChunkFile(filePath)
+	if err != nil {
+		c.reportError("error in local dir", err)
+		return
+	}
+
+	err = c.sqliteDB.UpdateChunks(c.ctx, filePath, hashFile, chunks)
+	if err != nil {
+		c.reportError("error updating chunks", err)
+		return
+	}
 }
 
 func (c *Cli) listGroups() {
@@ -848,7 +876,7 @@ func (c *Cli) acceptJoin() {
 		return
 	}
 
-	req, err := c.groupClient.GetJoinRequest(c.ctx, &group.GetJoinReq{
+	_, err = c.groupClient.GetJoinRequest(c.ctx, &group.GetJoinReq{
 		RequestId: requestID,
 	}, authContext)
 
@@ -874,33 +902,33 @@ func (c *Cli) acceptJoin() {
 		return
 	}
 
-	localDir, err := c.readInput("Enter the local directory to sync:")
-	if err != nil {
-		c.reportError("accept join request: read local directory", err)
-		return
-	}
+	// localDir, err := c.readInput("Enter the local directory to sync:")
+	// if err != nil {
+	// 	c.reportError("accept join request: read local directory", err)
+	// 	return
+	// }
 
-	if localDir == "" {
-		c.l.Println("Local directory is required.")
-		return
-	}
+	// if localDir == "" {
+	// 	c.l.Println("Local directory is required.")
+	// 	return
+	// }
 
-	// need to persist (grpid,local_dir) so if client disconnects and connect again
-	err = config.SaveLocalDir(currPeerID, config.LocalDirConfig{
-		GroupID:  req.GroupId,
-		LocalDir: localDir,
-	})
-	if err != nil {
-		c.reportError("accept join request: save local directory config", err)
-		return
-	}
-	c.pm.AddGroup(req.GroupId, req.GroupName)
+	// // need to persist (grpid,local_dir) so if client disconnects and connect again
+	// err = config.SaveLocalDir(currPeerID, config.LocalDirConfig{
+	// 	GroupID:  req.GroupId,
+	// 	LocalDir: localDir,
+	// })
+	// if err != nil {
+	// 	c.reportError("accept join request: save local directory config", err)
+	// 	return
+	// }
+	// c.pm.AddGroup(req.GroupId, req.GroupName)
 
-	if err = c.pm.AddPeerToGroup(currPeerID, req.GroupId, localDir); err != nil {
-		c.reportError("accept join request: add local peer to group", err)
-		return
-	}
-	go c.watcher.WatchFile(localDir, req.GroupId)
+	// if err = c.pm.AddPeerToGroup(currPeerID, req.GroupId, localDir); err != nil {
+	// 	c.reportError("accept join request: add local peer to group", err)
+	// 	return
+	// }
+	// go c.watcher.WatchFile(localDir, req.GroupId)
 }
 
 func (c *Cli) rejectJoin() {
@@ -963,6 +991,32 @@ func (c *Cli) sendJoinReqToGroup() {
 	}, authContext)
 	if err != nil {
 		c.reportError("send join request: create request", err)
+		return
+	}
+
+	// for now we update local maps , as we are not sure whether this req
+	// will be success or not , the map syncer will update the groups
+	// accordingly even if it not exists
+	// but some problem exists like we have to start a watcher
+	// now we dont know when it accepts
+	localDir, err := c.readInput("Enter the local directory to sync:")
+	if err != nil {
+		c.reportError(" join request: read local directory", err)
+		return
+	}
+
+	if localDir == "" {
+		c.l.Println("Local directory is required.")
+		return
+	}
+
+	// need to persist (grpid,local_dir) so if client disconnects and connect again
+	err = config.SaveLocalDir(currPeerID, config.LocalDirConfig{
+		GroupID:  groupID,
+		LocalDir: localDir,
+	})
+	if err != nil {
+		c.reportError(" join request: save local directory config", err)
 		return
 	}
 	c.l.Println("join request sent successfully")

@@ -2,8 +2,10 @@ package tcp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -18,7 +20,9 @@ import (
 	"github.com/libp2p/go-libp2p/p2p/net/connmgr"
 	libp2ptls "github.com/libp2p/go-libp2p/p2p/security/tls"
 	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
+	"github.com/uddinArsalan/ferry/chunker"
 	"github.com/uddinArsalan/ferry/peers"
+	"github.com/uddinArsalan/ferry/sqlite"
 	"github.com/uddinArsalan/ferry/types"
 )
 
@@ -29,13 +33,21 @@ type Node struct {
 	eventChan chan types.Event
 	ticker    *time.Ticker
 	log       *log.Logger
+	sqliteDB  *sqlite.DB
+	chunker   chunker.Chunker
 }
 
 var (
 	syncID = protocol.ID("/ferry/sync/1.0.0")
 )
 
-func NewNode(ctx context.Context, privKey crypto.PrivKey, pm *peers.PeerManager, eventChan chan types.Event, interval int, log *log.Logger) (*Node, error) {
+func NewNode(
+	ctx context.Context,
+	privKey crypto.PrivKey,
+	pm *peers.PeerManager,
+	eventChan chan types.Event,
+	interval int, log *log.Logger, sqliteDB *sqlite.DB,
+	chunker chunker.Chunker) (*Node, error) {
 	connmgr, err := connmgr.NewConnManager(
 		100,
 		400,
@@ -60,8 +72,19 @@ func NewNode(ctx context.Context, privKey crypto.PrivKey, pm *peers.PeerManager,
 		return nil, err
 	}
 
-	node.SetStreamHandler(syncID, handleStream)
-	return &Node{ctx: ctx, node: node, pm: pm, eventChan: eventChan, ticker: time.NewTicker(time.Duration(interval) * time.Second), log: log}, nil
+	node.SetStreamHandler(syncID, func(stream network.Stream) {
+		handleStream(stream, chunker)
+	})
+	return &Node{
+		ctx:       ctx,
+		node:      node,
+		pm:        pm,
+		eventChan: eventChan,
+		ticker:    time.NewTicker(time.Duration(interval) * time.Second),
+		log:       log,
+		sqliteDB:  sqliteDB,
+		chunker:   chunker,
+	}, nil
 }
 
 func (n *Node) Close() error {
@@ -102,10 +125,14 @@ func (n *Node) Start() {
 			select {
 			case <-n.ctx.Done():
 				return
-			case event := <-n.eventChan:
-				n.WriteData(event.GroupID, Message{
-					Content: fmt.Sprintf("%s %s", event.Op, event.Path),
-				})
+			case event, ok := <-n.eventChan:
+				if !ok {
+					return
+				}
+				err := n.checkFileAndWriteData(n.ctx, event)
+				if err != nil {
+					continue
+				}
 			}
 		}
 	}()
@@ -155,32 +182,40 @@ func (n *Node) ConnectToPeers(peersToConnect []types.PeerLocal) {
 		rw := bufio.NewReadWriter(bufio.NewReader(s), bufio.NewWriter(s))
 		n.pm.UpdatePeerConn(p.Peer.ID, rw)
 
-		go readData(rw)
+		go readData(rw, n.chunker)
 
 	}
 }
 
-func handleStream(s network.Stream) {
+func handleStream(s network.Stream, chunker chunker.Chunker) {
 	rw := bufio.NewReadWriter(bufio.NewReader(s), bufio.NewWriter(s))
 
-	go readData(rw)
+	go readData(rw, chunker)
 }
 
-func readData(rw *bufio.ReadWriter) {
-	buf := make([]byte, 1024)
+func readData(rw *bufio.ReadWriter, chunker chunker.Chunker) {
+	buf := make([]byte, chunker.ChunkLen*1024)
 	for {
 		n, err := rw.Read(buf)
 		if err != nil {
 			log.Printf("error reading data %v", err)
 			return
 		}
+		var msg Message
+		if err := json.Unmarshal(buf[:n], &msg); err != nil {
+			log.Printf("error parsing data %v", err)
+			return
+		}
+		chunker.WriteChunk(msg.FilePath, msg.Index, msg.Data)
 		log.Printf("Data readed %s", buf[:n])
 	}
 
 }
 
 type Message struct {
-	Content string
+	Index    uint32
+	Data     []byte
+	FilePath string
 }
 
 // this will write data to every peer of a group id
@@ -197,7 +232,12 @@ func (n *Node) WriteData(groupID string, msg Message) {
 			log.Printf("error getting connection details %v", err)
 			continue
 		}
-		data, err := json.Marshal(msg)
+		localDir := peerMap[peerID].DirPath
+		data, err := json.Marshal(Message{
+			Index:    msg.Index,
+			Data:     msg.Data,
+			FilePath: localDir,
+		})
 		if err != nil {
 			log.Printf("invalid message format or error parsing %v", err)
 			continue
@@ -214,4 +254,70 @@ func (n *Node) WriteData(groupID string, msg Message) {
 
 		fmt.Println("message sent successfully")
 	}
+}
+
+var (
+	ErrChunksEncoding = errors.New("chunks length error")
+)
+
+func (n *Node) checkFileAndWriteData(ctx context.Context, event types.Event) error {
+	if event.Op.Has(types.EventModified) {
+		filePath := event.Path
+		log.Println("File modified:", filePath)
+		fileHash, err := n.chunker.HashFile(filePath)
+		if err != nil {
+			return err
+		}
+		chunks, err := n.chunker.ChunkFile(filePath)
+		if err != nil {
+			return err
+		}
+		oldChunks, err := n.sqliteDB.GetChunks(ctx, filePath)
+		if err != nil {
+			return err
+		}
+
+		oldChunksByIndex := make(map[uint32]types.Chunk, len(oldChunks))
+		for _, oldChunk := range oldChunks {
+			oldChunksByIndex[oldChunk.Index] = oldChunk
+		}
+		var chunksIndexModified []uint32
+		for _, newChunk := range chunks {
+			oldChunk, exists := oldChunksByIndex[newChunk.Index]
+			if !exists || !bytes.Equal(oldChunk.Hash[:], newChunk.Hash[:]) {
+				chunksIndexModified = append(chunksIndexModified, newChunk.Index)
+			}
+		}
+
+		chunksModified := make([]Message, len(chunksIndexModified))
+		for idx, index := range chunksIndexModified {
+			chunkData, err := n.chunker.ReadChunk(index, filePath)
+			if err != nil {
+				continue
+			}
+			chunksModified[idx] = Message{
+				Index: index,
+				Data:  chunkData,
+			}
+		}
+		grpID := event.GroupID
+		for _, msg := range chunksModified {
+			n.WriteData(grpID, msg)
+		}
+
+		err = n.sqliteDB.UpdateChunks(ctx, filePath, fileHash, chunks)
+		if err != nil {
+			return err
+		}
+	}
+
+	if event.Op.Has(types.EventCreate) {
+		log.Println("File created:", event.Path)
+	}
+
+	if event.Op.Has(types.EventRemove) {
+		log.Println("File removed:", event.Path)
+	}
+
+	return nil
 }
