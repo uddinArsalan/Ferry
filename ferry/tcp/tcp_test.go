@@ -7,8 +7,10 @@ import (
 	"testing"
 
 	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/uddinArsalan/ferry/chunker"
 	"github.com/uddinArsalan/ferry/logger/file_logger"
 	"github.com/uddinArsalan/ferry/peers"
+	"github.com/uddinArsalan/ferry/sqlite"
 	"github.com/uddinArsalan/ferry/tcp"
 	"github.com/uddinArsalan/ferry/types"
 
@@ -49,7 +51,11 @@ func TestNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventChan := make(chan types.Event)
-	node, err := tcp.NewNode(context.Background(), privKey, pm, eventChan, 10, fileLogger.GetLogger())
+	sqliteDB, err := sqlite.NewDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := tcp.NewNode(context.Background(), privKey, pm, eventChan, 10, fileLogger.GetLogger(), sqliteDB, chunker.NewChunker(16))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +111,11 @@ func TestNodeInit(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventChan := make(chan types.Event)
-	node, err := tcp.NewNode(context.Background(), privKeyA, pm, eventChan, 10, fileLogger.GetLogger())
+	sqliteDB, err := sqlite.NewDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := tcp.NewNode(context.Background(), privKeyA, pm, eventChan, 10, fileLogger.GetLogger(), sqliteDB, chunker.NewChunker(16))
 	if err != nil {
 		t.Fatal(err)
 	}

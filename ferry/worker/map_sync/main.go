@@ -12,6 +12,7 @@ import (
 	"github.com/uddinArsalan/ferry/config"
 	"github.com/uddinArsalan/ferry/peers"
 	"github.com/uddinArsalan/ferry/types"
+	"github.com/uddinArsalan/ferry/watcher"
 )
 
 type MapSyncWorker struct {
@@ -20,6 +21,7 @@ type MapSyncWorker struct {
 	pm          *peers.PeerManager
 	ticker      *time.Ticker
 	groupClient group.GroupServiceClient
+	watcher     watcher.Watcher
 }
 
 func NewMapSyncer(
@@ -28,6 +30,7 @@ func NewMapSyncer(
 	pm *peers.PeerManager,
 	groupClient group.GroupServiceClient,
 	interval int,
+	watcher watcher.Watcher,
 ) MapSyncWorker {
 	return MapSyncWorker{
 		ctx:         ctx,
@@ -35,6 +38,7 @@ func NewMapSyncer(
 		pm:          pm,
 		groupClient: groupClient,
 		ticker:      time.NewTicker(time.Duration(interval) * time.Second),
+		watcher:     watcher,
 	}
 }
 
@@ -117,6 +121,7 @@ func (ms MapSyncWorker) updateGroups(currPeerID string, groups *group.SnapshotRe
 			localDir := ""
 			if peer.PeerId == localPeerID {
 				localDir = localDirs[group.GroupId]
+				go ms.watcher.WatchFile(localDir, group.GroupId)
 			}
 			localGroups[group.GroupId].Peers[peer.PeerId] = types.PeerLocal{
 				Peer: types.Peer{

@@ -48,7 +48,7 @@ func (g *GroupServer) CreateGroup(ctx context.Context, req *gengroup.CreateGroup
 	if !ok {
 		return nil, auth_service.ErrUnauthenticated
 	}
-	groupID, err := g.groupRepo.CreateGroup(ctx, req.GroupId, req.Name, userID)
+	groupID, err := g.groupRepo.CreateGroupAndAddCurrPeer(ctx, req.GroupId, req.Name, req.PeerId, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +142,7 @@ func (g *GroupServer) CreateGroupPeerMembership(
 	if err := g.groupRepo.CreateGroupPeerMembership(ctx,
 		req.PeerId,
 		req.GroupId,
-		domain.PeerRole(req.Role)); err != nil {
+		domain.PeerRole(req.Role.String())); err != nil {
 		return nil, err
 	}
 	return nil, nil

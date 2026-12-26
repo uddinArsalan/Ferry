@@ -13,15 +13,11 @@ import (
 	"github.com/uddinArsalan/ferry-proto/auth"
 	"github.com/uddinArsalan/ferry-proto/group"
 	"github.com/uddinArsalan/ferry-proto/peer"
-	"github.com/uddinArsalan/ferry/config"
-	"github.com/uddinArsalan/ferry/keyring"
+	"github.com/uddinArsalan/ferry/chunker"
 	"github.com/uddinArsalan/ferry/peers"
+	"github.com/uddinArsalan/ferry/sqlite"
 	"github.com/uddinArsalan/ferry/tcp"
-	"github.com/uddinArsalan/ferry/utils"
 	"github.com/uddinArsalan/ferry/watcher"
-	"golang.org/x/term"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 type Cli struct {
@@ -36,6 +32,8 @@ type Cli struct {
 	server      *tcp.Node
 	watcher     *watcher.Watcher
 	commandArgs []string
+	chunker     chunker.Chunker
+	sqliteDB    *sqlite.DB
 }
 
 type Command struct {
@@ -53,6 +51,8 @@ func NewCli(
 	pm *peers.PeerManager,
 	server *tcp.Node,
 	watcher *watcher.Watcher,
+	chunker chunker.Chunker,
+	sqliteDB *sqlite.DB,
 ) Cli {
 	return Cli{
 		ctx:         ctx,
@@ -65,6 +65,8 @@ func NewCli(
 		server:      server,
 		sc:          bufio.NewScanner(os.Stdin),
 		watcher:     watcher,
+		chunker:     chunker,
+		sqliteDB:    sqliteDB,
 	}
 }
 
@@ -73,99 +75,74 @@ func toSlice(words string) []string {
 }
 
 func (c *Cli) getAvailableCommands() map[string]Command {
-	commandsMap := map[string]Command{
+	return map[string]Command{
 		"exit": {
-			Name:        "exit",
-			Description: "exit the CLI",
-			Callback:    c.exit,
+			Name: "exit", Description: "exit the CLI", Callback: c.exit,
 		},
 		"help": {
-			Name:        "help",
-			Description: "show available commands",
-			Callback:    c.help,
+			Name: "help", Description: "show available commands", Callback: c.help,
 		},
 		"login": {
-			Name:        "login",
-			Description: "log in",
-			Callback:    c.login,
+			Name: "login", Description: "log in", Callback: c.login,
 		},
 		"init": {
-			Name:        "init",
-			Description: "initialize this peer",
-			Callback:    c.initPeer,
+			Name: "init", Description: "initialize this peer", Callback: c.initPeer,
 		},
 		"start": {
-			Name:        "start",
-			Description: "start syncing configured groups",
-			Callback:    c.Start,
+			Name: "start", Description: "start syncing configured groups", Callback: c.Start,
 		},
 		"refresh": {
-			Name:        "refresh",
-			Description: "refresh login tokens",
-			Callback:    c.refresh,
+			Name: "refresh", Description: "refresh login tokens", Callback: c.refresh,
 		},
 		"invite peer": {
-			Name:        "invite peer <peer_id> <group_id>",
-			Description: "invite a peer to a group",
-			Callback:    func() error { c.invitePeerToGroup(); return nil },
+			Name: "invite peer <peer_id> <group_id>", Description: "invite a peer to a group",
+			Callback: func() error { c.invitePeerToGroup(); return nil },
 		},
 		"get peer": {
-			Name:        "get peer",
-			Description: "get current peer details",
-			Callback:    func() error { c.getPeer(); return nil },
+			Name: "get peer", Description: "get current peer details",
+			Callback: func() error { c.getPeer(); return nil },
 		},
 		"invite accept": {
-			Name:        "invite accept <request_id>",
-			Description: "accept a peer invitation",
-			Callback:    func() error { c.acceptInvite(); return nil },
+			Name: "invite accept <request_id>", Description: "accept a peer invitation",
+			Callback: func() error { c.acceptInvite(); return nil },
 		},
 		"invite reject": {
-			Name:        "invite reject <request_id>",
-			Description: "reject a peer invitation",
-			Callback:    func() error { c.rejectInvite(); return nil },
+			Name: "invite reject <request_id>", Description: "reject a peer invitation",
+			Callback: func() error { c.rejectInvite(); return nil },
 		},
 		"join": {
-			Name:        "join <group_id>",
-			Description: "request to join a group",
-			Callback:    func() error { c.sendJoinReqToGroup(); return nil },
+			Name: "join <group_id>", Description: "request to join a group",
+			Callback: func() error { c.sendJoinReqToGroup(); return nil },
 		},
 		"join accept": {
-			Name:        "join accept <request_id>",
-			Description: "accept a group join request",
-			Callback:    func() error { c.acceptJoin(); return nil },
+			Name: "join accept <request_id>", Description: "accept a group join request",
+			Callback: func() error { c.acceptJoin(); return nil },
 		},
 		"join reject": {
-			Name:        "join reject <request_id>",
-			Description: "reject a group join request",
-			Callback:    func() error { c.rejectJoin(); return nil },
+			Name: "join reject <request_id>", Description: "reject a group join request",
+			Callback: func() error { c.rejectJoin(); return nil },
 		},
 		"get pending invites": {
-			Name:        "get pending invites",
-			Description: "show pending invitations",
-			Callback:    func() error { c.getAllPendingInvites(); return nil },
+			Name: "get pending invites", Description: "show pending invitations",
+			Callback: func() error { c.getAllPendingInvites(); return nil },
 		},
 		"get join-requests sent": {
-			Name:        "get join-requests sent",
-			Description: "show join requests sent by this peer",
-			Callback:    func() error { c.getAllJoinReqByPeer(); return nil },
+			Name: "get join-requests sent", Description: "show join requests sent by this peer",
+			Callback: func() error { c.getAllJoinReqByPeer(); return nil },
 		},
 		"get join-requests received": {
-			Name:        "get join-requests received",
-			Description: "show join requests received by this peer",
-			Callback:    func() error { c.getAllJoinReqForPeer(); return nil },
+			Name: "get join-requests received", Description: "show join requests received by this peer",
+			Callback: func() error { c.getAllJoinReqForPeer(); return nil },
 		},
 		"create group": {
-			Name:        "create group",
-			Description: "create a group",
-			Callback:    func() error { c.createGroup(); return nil },
+			Name: "create group", Description: "create a group",
+			Callback: func() error { c.createGroup(); return nil },
 		},
 		"get groups": {
-			Name:        "get groups",
-			Description: "list all groups of current peer",
-			Callback:    func() error { c.listGroups(); return nil },
+			Name: "get groups", Description: "list all groups of current peer",
+			Callback: func() error { c.listGroups(); return nil },
 		},
 	}
-	return commandsMap
 }
 
 func (c *Cli) TakeUserParams() {
@@ -213,14 +190,13 @@ func (c *Cli) exit() error {
 
 func (c *Cli) help() error {
 	c.l.Println("Available commands:")
-	commands := c.getAvailableCommands()
-	names := make([]string, 0, len(commands))
-	for name := range commands {
+	names := make([]string, 0)
+	for name := range c.getAvailableCommands() {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		cmd := commands[name]
+		cmd := c.getAvailableCommands()[name]
 		c.l.Printf("  %-36s %s", cmd.Name, cmd.Description)
 	}
 	return nil
@@ -236,745 +212,6 @@ func (c *Cli) readInput(prompt string) (string, error) {
 		return "", c.sc.Err()
 	}
 	return c.sc.Text(), nil
-}
-
-func (c *Cli) login() error {
-	email, err := c.readInput("Enter your email:")
-	if err != nil {
-		return fmt.Errorf("read email: %w", err)
-	}
-	if email == "" {
-		c.l.Println("Email is required.")
-		return nil
-	}
-
-	c.l.Println("Enter your password:")
-	password, err := term.ReadPassword(int(os.Stdin.Fd()))
-	if err != nil {
-		return fmt.Errorf("read password: %w", err)
-	}
-	authRequest := auth.LoginRequest{
-		Email:    email,
-		Password: string(password),
-	}
-	c.l.Println("Wait some time .....")
-	res, err := c.authClient.Login(c.ctx, &authRequest)
-	if err != nil {
-		if status.Code(err) == codes.NotFound {
-			c.l.Println("No user is found with given email")
-			ans, inputErr := c.readInput("Would you like to register instead? Yes (Y) or No (N)")
-			if inputErr != nil {
-				return fmt.Errorf("read registration choice: %w", inputErr)
-			}
-			if strings.EqualFold(ans, "yes") || strings.EqualFold(ans, "y") {
-				return c.registerUser(&authRequest)
-			}
-			return nil
-		}
-		return fmt.Errorf("authenticate: %w", err)
-	}
-	if err = keyring.SaveToKeyRing(res); err != nil {
-		return fmt.Errorf("save authentication tokens: %w", err)
-	}
-	c.l.Println("Logged in successfully")
-	return nil
-}
-
-func (c *Cli) refresh() error {
-	c.l.Println("Refreshing tokens.")
-	token, err := keyring.GetTokens()
-	if err != nil {
-		return fmt.Errorf("read saved tokens: %w", err)
-	}
-	refreshReq := &auth.RefreshRequest{
-		RefreshToken: token.RefreshToken,
-	}
-	res, err := c.authClient.Refresh(c.ctx, refreshReq)
-	if err != nil {
-		return fmt.Errorf("refresh tokens: %w", err)
-	}
-	if err = keyring.SaveToKeyRing(res); err != nil {
-		return fmt.Errorf("save refreshed tokens: %w", err)
-	}
-	c.l.Println("Tokens refreshed successfully...")
-	return nil
-}
-
-func (c *Cli) registerUser(loginReq *auth.LoginRequest) error {
-	name, err := c.readInput("Enter your name:")
-	if err != nil {
-		return fmt.Errorf("read name: %w", err)
-	}
-	if name == "" {
-		c.l.Println("Name is required.")
-		return nil
-	}
-
-	res, err := c.authClient.Register(c.ctx, &auth.RegisterRequest{
-		Email:    loginReq.Email,
-		Password: loginReq.Password,
-		Name:     name,
-	})
-	if err != nil {
-		return fmt.Errorf("register user: %w", err)
-	}
-
-	if err = keyring.SaveToKeyRing(res); err != nil {
-		return fmt.Errorf("save authentication tokens: %w", err)
-	}
-	c.l.Println("Registered successfully")
-	return nil
-}
-
-// when this peer create a group it should also provide its local dir
-// whether it will be a part of group or not ?
-// if not then it will just invite other peers that will provide local dir and
-// this will just be a admin/owner for req and all
-
-// otherwise it will be the owner as well as the member
-
-// sync id represent local grp id
-func (c *Cli) createGroup() {
-	authContext, err := AuthContext()
-	if err != nil {
-		c.reportError("create group: get authentication", err)
-		return
-	}
-	name, err := c.readInput("Enter the group name:")
-	if err != nil {
-		c.reportError("create group: read group name", err)
-		return
-	}
-	if name == "" {
-		c.l.Println("Group name is required.")
-		return
-	}
-	c.l.Println("Wait till we create your group...")
-
-	groupID, err := utils.NewId()
-	if err != nil {
-		c.reportError("create group ID", err)
-		return
-	}
-	_, err = c.groupClient.CreateGroup(c.ctx,
-		&group.CreateGroupRequest{GroupId: groupID, Name: name}, authContext)
-	if err != nil {
-		c.reportError("create group on server", err)
-		return
-	}
-
-	currPeerID, err := c.pm.GetPeerId()
-	if err != nil {
-		c.reportError("get local peer ID", err)
-		return
-	}
-
-	_, err = c.groupClient.CreateGroupPeerMembership(c.ctx, &group.CreateGroupPeerMembershipRequest{
-		GroupId: groupID,
-		PeerId:  currPeerID,
-		Role:    group.PeerRole_OWNER,
-	}, authContext)
-
-	if err != nil {
-		c.reportError("add local peer to group", err)
-		return
-	}
-	c.pm.AddGroup(groupID, name)
-
-	localDir, err := c.readInput("Enter the local directory to sync:")
-	if err != nil {
-		c.reportError("read local directory", err)
-		return
-	}
-
-	if localDir == "" {
-		c.l.Println("Local directory is required.")
-		return
-	}
-
-	// need to persist (groupid,local_dir) so if client disconnects and connect again
-	err = config.SaveLocalDir(currPeerID, config.LocalDirConfig{
-		GroupID:  groupID,
-		LocalDir: localDir,
-	})
-	if err != nil {
-		c.reportError("save local directory config", err)
-		return
-	}
-
-	if err = c.pm.AddPeerToGroup(currPeerID, groupID, localDir); err != nil {
-		c.reportError("add local peer to group", err)
-		return
-	}
-	go c.watcher.WatchFile(localDir, groupID)
-
-	c.l.Printf("Group created successfully Group ID = %v\n", groupID)
-}
-
-func (c *Cli) listGroups() {
-	authContext, err := AuthContext()
-	if err != nil {
-		c.l.Printf("get authentication: %v", err)
-		return
-	}
-	currPeerID, err := c.pm.GetPeerId()
-	if err != nil {
-		c.reportError("invite peer: get local peer ID", err)
-		return
-	}
-	if currPeerID == "" {
-		c.l.Println("Peer is not initialized. Run 'init' first.")
-		return
-	}
-	groups, err := c.groupClient.GetGroupsForPeer(c.ctx, &peer.GetPeerRequest{
-		PeerId: currPeerID,
-	}, authContext)
-	if err != nil {
-		if status.Code(err) == codes.NotFound {
-			c.l.Println("groups not found for this current peer")
-			return
-		}
-		c.reportError("list groups: look up groups for curr peer", err)
-		return
-	}
-	for _, group := range groups.Groups {
-		c.l.Printf(
-			"Group ID : %s\nGroup Name : %s,\nCreated At : %s\n\n",
-			group.GroupId,
-			group.Name,
-			group.CreatedAt.AsTime().Format("02-Jan-2006 03:04 PM"),
-		)
-	}
-}
-
-// currently the rpc or db and local maps are not atomic
-// but as far as registry is updated we are ok as we will update
-// periodically
-func (c *Cli) initPeer() error {
-	// if user is not logged in we have to let user login first when
-	// ferry is initialised (in case its user first time or refresh token expires)
-	// as we support silence refreshing of tokens
-	authContext, err := AuthContext()
-	if err != nil {
-		return fmt.Errorf("get authentication: %w", err)
-	}
-	c.l.Println("Init peer creation")
-	peerID, err := utils.GetPeerId()
-	if err != nil {
-		return fmt.Errorf("get local peer ID: %w", err)
-	}
-	ln := c.server.GetAddrsAndPort()
-	if len(ln) < 2 {
-		return fmt.Errorf("get peer address and port: unexpected address %q", ln)
-	}
-	address := ln[0]
-	port, err := strconv.ParseUint(ln[1], 10, 32)
-	if err != nil {
-		return fmt.Errorf("parse peer port %q: %w", ln[1], err)
-	}
-	existingPeer, err := c.peerClient.GetPeer(c.ctx, &peer.GetPeerRequest{
-		PeerId: peerID,
-	}, authContext)
-
-	if err != nil {
-		if status.Code(err) != codes.NotFound {
-			return fmt.Errorf("look up peer: %w", err)
-		}
-		name, inputErr := c.readInput("Enter the peer name:")
-		if inputErr != nil {
-			return fmt.Errorf("read peer name: %w", inputErr)
-		}
-		if name == "" {
-			c.l.Println("Peer name is required.")
-			return nil
-		}
-
-		_, err = c.peerClient.RegisterPeer(c.ctx, &peer.RegisterPeerRequest{
-			Name:    name,
-			Address: address,
-			Port:    uint32(port),
-			PeerId:  peerID,
-		}, authContext)
-		if err != nil {
-			return fmt.Errorf("register peer: %w", err)
-		}
-		c.pm.AddPeer(peerID, name, address, uint32(port))
-		c.l.Printf("peer created successfully Peer ID = %v", peerID)
-	} else {
-		if existingPeer == nil {
-			return fmt.Errorf("look up peer: server returned an empty peer")
-		}
-		// here peer exists means already initialised so we check this peer
-		// that is saved belongs to the newly authenticated user
-		// if yes thats ok , if not what should we do either reset peer id or ?
-		_, err = c.peerClient.CheckPeerOwnership(c.ctx, &peer.CheckPeerOwnershipRequest{
-			PeerId: peerID,
-		}, authContext)
-		if err != nil {
-			if status.Code(err) == codes.NotFound {
-				return fmt.Errorf("peer not found , invalid peer id")
-			}
-			if status.Code(err) == codes.PermissionDenied {
-				return fmt.Errorf(
-					"this device is already registered to another account; " +
-						"please switch back to the original account or explicitly reset this device",
-				)
-			}
-			return fmt.Errorf("check peer ownership: %w", err)
-		}
-		_, err := c.peerClient.UpdatePeerAddressAndPort(c.ctx, &peer.UpdatePeerRequest{
-			PeerId:  peerID,
-			Address: address,
-			Port:    uint32(port),
-		}, authContext)
-		if err != nil {
-			return fmt.Errorf("update peer address and port: %w", err)
-		}
-		c.pm.AddPeer(peerID, existingPeer.Name, existingPeer.Address, existingPeer.Port)
-		c.l.Printf("Ferry is already initialized. Peer ID = %v", peerID)
-	}
-	return nil
-}
-
-func (c *Cli) getPeer() {
-	authContext, err := AuthContext()
-	if err != nil {
-		c.reportError("get peer: get authentication", err)
-		return
-	}
-	peerID, err := utils.GetPeerId()
-	if err != nil {
-		c.reportError("get local peer ID", err)
-		return
-	}
-	peer, err := c.peerClient.GetPeer(c.ctx, &peer.GetPeerRequest{
-		PeerId: peerID,
-	}, authContext)
-	if err != nil {
-		c.reportError("lookup peer: get peer", err)
-		c.l.Println("peer not found : please initialise first")
-		return
-	}
-	c.l.Printf("Peer ID: %s\n Name: %s\n Address: %s\n Port: %d",
-		peer.PeerId,
-		peer.Name, peer.Address,
-		peer.Port)
-}
-
-func (c *Cli) invitePeerToGroup() {
-	authContext, err := AuthContext()
-	if err != nil {
-		c.reportError("invite peer: get authentication", err)
-		return
-	}
-	peerID, groupID := c.commandArg(2), c.commandArg(3)
-
-	currPeerID, err := c.pm.GetPeerId()
-	if err != nil {
-		c.reportError("invite peer: get local peer ID", err)
-		return
-	}
-	if currPeerID == "" {
-		c.l.Println("Peer is not initialized. Run 'init' first.")
-		return
-	}
-
-	if peerID == "" {
-		c.l.Println("Peer ID is required. Usage: invite peer <peer_id> <group_id>")
-		return
-	}
-	if groupID == "" {
-		c.l.Println("Group ID is required. Usage: invite peer <peer_id> <group_id>")
-		return
-	}
-
-	_, err = c.groupClient.CreateJoinRequest(c.ctx, &group.CreateJoin{
-		GroupId:         groupID,
-		Type:            group.JoinType_INVITE,
-		SenderPeerId:    currPeerID,
-		RecipientPeerId: peerID,
-		Status:          group.INVITE_STATUS_PENDING,
-	}, authContext)
-
-	if err != nil {
-		c.reportError("invite peer: create invitation", err)
-		return
-	}
-
-	c.l.Println("Peer Invited successfully")
-}
-
-// will give all pending invites for the current peer (by other peer group owners)
-func (c *Cli) getAllPendingInvites() {
-	authContext, err := AuthContext()
-	if err != nil {
-		c.reportError("list invitations: get authentication", err)
-		return
-	}
-	currPeerId, err := c.pm.GetPeerId()
-	if err != nil {
-		c.reportError("list invitations: get local peer ID", err)
-		return
-	}
-	if currPeerId == "" {
-		c.l.Println("Peer is not initialized. Run 'init' first.")
-		return
-	}
-	pendingInvites, err := c.groupClient.GetAllPendingInvites(c.ctx, &group.GetAllPendingRequest{
-		PeerId: currPeerId,
-	}, authContext)
-	if err != nil {
-		c.reportError("list invitations", err)
-		return
-	}
-	for _, invite := range pendingInvites.PendingInviteRequests {
-		c.l.Printf(`Invite Request:
-  Request ID: %v
-  Group Name: %v
-  Sender Peer Name: %v
-`,
-			invite.RequestId,
-			invite.GroupName,
-			invite.SenderPeerName,
-		)
-	}
-}
-
-// since we are showing only curr peer pending invites
-// this peer is authorize to make decisions of each req
-// either accept or reject
-func (c *Cli) rejectInvite() {
-	authContext, err := AuthContext()
-	if err != nil {
-		c.reportError("reject invitation: get authentication", err)
-		return
-	}
-	// it is possible user provided request id of some other then for this request Id
-	// whether current peer is authorised to make decision or not
-	requestID, ok := c.requestIDArg(2, "invite reject <request_id>")
-	if !ok {
-		return
-	}
-
-	currPeerID, err := c.pm.GetPeerId()
-	if err != nil {
-		c.reportError("reject invitation: get local peer ID", err)
-		return
-	}
-
-	_, err = c.groupClient.RespondToJoinRequest(c.ctx, &group.RespondToJoinReqRequest{
-		RequestId: requestID,
-		PeerId:    currPeerID,
-		Action:    group.Action_REJECT,
-	}, authContext)
-
-	if err != nil {
-		c.reportError("reject invitation", err)
-		return
-	}
-}
-
-// we can return err in each cli commands,
-// report we will error always so we can check in log
-//  but a particular common error we can show that is user specific and useful
-//  only to users in cli
-
-func (c *Cli) acceptInvite() {
-	authContext, err := AuthContext()
-	if err != nil {
-		c.reportError("accept invitation: get authentication", err)
-		return
-	}
-	requestID, ok := c.requestIDArg(2, "invite accept <request_id>")
-	if !ok {
-		return
-	}
-
-	currPeerID, err := c.pm.GetPeerId()
-	if err != nil {
-		c.reportError("accept invitation: get local peer ID", err)
-		return
-	}
-
-	req, err := c.groupClient.GetJoinRequest(c.ctx, &group.GetJoinReq{
-		RequestId: requestID,
-	}, authContext)
-	if err != nil {
-		if status.Code(err) == codes.NotFound {
-			c.l.Println("Invitation request not found.")
-		} else {
-			c.reportError("accept invitation: get request", err)
-		}
-		return
-	}
-	// so here we check whether this req (invite) ,if not meant for curr peer
-	if req.RecipientPeerId != currPeerID {
-		c.l.Println("invalid request id")
-		return
-	}
-
-	_, err = c.groupClient.RespondToJoinRequest(c.ctx, &group.RespondToJoinReqRequest{
-		RequestId: requestID,
-		PeerId:    currPeerID,
-		Action:    group.Action_ACCEPT,
-	}, authContext)
-
-	if err != nil {
-		c.reportError("accept invitation", err)
-		return
-	}
-
-	localDir, err := c.readInput("Enter the local directory to sync:")
-	if err != nil {
-		c.reportError("accept invitation: read local directory", err)
-		return
-	}
-
-	if localDir == "" {
-		c.l.Println("Local directory is required.")
-		return
-	}
-
-	// need to persist (grpid,local_dir) so if client disconnects and connect again
-	err = config.SaveLocalDir(currPeerID, config.LocalDirConfig{
-		GroupID:  req.GroupId,
-		LocalDir: localDir,
-	})
-	if err != nil {
-		c.reportError("accept invitation: save local directory config", err)
-		return
-	}
-	c.pm.AddGroup(req.GroupId, req.GroupName)
-
-	if err = c.pm.AddPeerToGroup(currPeerID, req.GroupId, localDir); err != nil {
-		c.reportError("accept invitation: add local peer to group", err)
-		return
-	}
-	go c.watcher.WatchFile(localDir, req.GroupId)
-}
-
-// will give all pending join req send by a curr peer to peer group owners
-// across other groups to join in groups, only those peer owners can accept or reject
-func (c *Cli) getAllJoinReqByPeer() {
-	authContext, err := AuthContext()
-	if err != nil {
-		c.reportError("list sent join requests: get authentication", err)
-		return
-	}
-	currPeerID, err := c.pm.GetPeerId()
-	if err != nil {
-		c.reportError("list sent join requests: get local peer ID", err)
-		return
-	}
-	if currPeerID == "" {
-		c.l.Println("Peer is not initialized. Run 'init' first.")
-		return
-	}
-	// need to either do ferry start or run (need to decide)
-	pendingJoinReq, err := c.groupClient.GetAllPendingJoinRequestsBySender(c.ctx, &group.GetAllPendingRequest{
-		PeerId: currPeerID,
-	}, authContext)
-	if err != nil {
-		c.reportError("list sent join requests", err)
-		return
-	}
-	for _, join := range pendingJoinReq.PendingJoinRequests {
-		c.l.Printf(
-			`Invite Req : %v\n
-			Group ID : %v\n
-			Group Name : %v\n
-			Sender Peer Name : %v\n
-			Recipient Peer Name : %v\n\n
-			`,
-			join.RequestId,
-			join.GroupId,
-			join.GroupName,
-			join.SenderPeerName,
-			join.RecipientPeerName,
-		)
-	}
-}
-
-// will give all pending join req send by a peers for this
-// curr peer across all groups to join in a group
-func (c *Cli) getAllJoinReqForPeer() {
-	authContext, err := AuthContext()
-	if err != nil {
-		c.reportError("list received join requests: get authentication", err)
-		return
-	}
-	currPeerID, err := c.pm.GetPeerId()
-	if err != nil {
-		c.reportError("list received join requests: get local peer ID", err)
-		return
-	}
-	if currPeerID == "" {
-		c.l.Println("Peer is not initialized. Run 'init' first.")
-		return
-	}
-	pendingJoinReq, err := c.groupClient.GetAllPendingJoinRequestsForOwner(c.ctx, &group.GetAllPendingRequest{
-		PeerId: currPeerID,
-	}, authContext)
-	if err != nil {
-		c.reportError("list received join requests", err)
-		return
-	}
-	for _, join := range pendingJoinReq.PendingJoinRequests {
-		c.l.Printf(
-			`Invite Req : %v\n
-			 Group ID : %v\n
-			 Group Name : %v\n
-			 Sender Peer Name : %v\n
-			 Recipient Peer Name : %v\n\n
-			`,
-			join.RequestId,
-			join.GroupId,
-			join.GroupName,
-			join.SenderPeerName,
-			join.RecipientPeerName,
-		)
-	}
-}
-
-// join request will be send by a curr peer(sender) to a group admin or owner(recipient)
-// to join in a group once accepted it will be a part of group
-// since accept can only be done by a group admin/owner we have to explicity check
-// if curr peer is authorised to accept (means owner or admin)
-func (c *Cli) acceptJoin() {
-	authContext, err := AuthContext()
-	if err != nil {
-		c.reportError("accept join request: get authentication", err)
-		return
-	}
-	requestID, ok := c.requestIDArg(2, "join accept <request_id>")
-	if !ok {
-		return
-	}
-
-	currPeerID, err := c.pm.GetPeerId()
-	if err != nil {
-		c.reportError("accept join request: get local peer ID", err)
-		return
-	}
-
-	req, err := c.groupClient.GetJoinRequest(c.ctx, &group.GetJoinReq{
-		RequestId: requestID,
-	}, authContext)
-
-	if err != nil {
-		if status.Code(err) == codes.NotFound {
-			c.l.Println("Join request not found.")
-		} else {
-			c.reportError("accept join request: get request", err)
-		}
-		return
-	}
-
-	// need to decide whether curr peer is authorized to perform this,
-	// for this request id
-	_, err = c.groupClient.RespondToJoinRequest(c.ctx, &group.RespondToJoinReqRequest{
-		RequestId: requestID,
-		PeerId:    currPeerID,
-		Action:    group.Action_ACCEPT,
-	}, authContext)
-
-	if err != nil {
-		c.reportError("accept join request", err)
-		return
-	}
-
-	localDir, err := c.readInput("Enter the local directory to sync:")
-	if err != nil {
-		c.reportError("accept join request: read local directory", err)
-		return
-	}
-
-	if localDir == "" {
-		c.l.Println("Local directory is required.")
-		return
-	}
-
-	// need to persist (grpid,local_dir) so if client disconnects and connect again
-	err = config.SaveLocalDir(currPeerID, config.LocalDirConfig{
-		GroupID:  req.GroupId,
-		LocalDir: localDir,
-	})
-	if err != nil {
-		c.reportError("accept join request: save local directory config", err)
-		return
-	}
-	c.pm.AddGroup(req.GroupId, req.GroupName)
-
-	if err = c.pm.AddPeerToGroup(currPeerID, req.GroupId, localDir); err != nil {
-		c.reportError("accept join request: add local peer to group", err)
-		return
-	}
-	go c.watcher.WatchFile(localDir, req.GroupId)
-}
-
-func (c *Cli) rejectJoin() {
-	authContext, err := AuthContext()
-	if err != nil {
-		c.reportError("reject join request: get authentication", err)
-		return
-	}
-	requestID, ok := c.requestIDArg(2, "join reject <request_id>")
-	if !ok {
-		return
-	}
-
-	currPeerID, err := c.pm.GetPeerId()
-	if err != nil {
-		c.reportError("reject join request: get local peer ID", err)
-		return
-	}
-
-	_, err = c.groupClient.RespondToJoinRequest(c.ctx, &group.RespondToJoinReqRequest{
-		RequestId: requestID,
-		PeerId:    currPeerID,
-		Action:    group.Action_REJECT,
-	}, authContext)
-
-	if err != nil {
-		c.reportError("reject join request", err)
-		return
-	}
-}
-
-func (c *Cli) sendJoinReqToGroup() {
-	authContext, err := AuthContext()
-	if err != nil {
-		c.reportError("send join request: get authentication", err)
-		return
-	}
-	groupID := c.commandArg(1)
-
-	if groupID == "" {
-		c.l.Println("Group ID is required. Usage: join <group_id>")
-		return
-	}
-
-	currPeerID, err := c.pm.GetPeerId()
-	if err != nil {
-		c.reportError("send join request: get local peer ID", err)
-		return
-	}
-	if currPeerID == "" {
-		c.l.Println("Peer is not initialized. Run 'init' first.")
-		return
-	}
-	_, err = c.groupClient.CreateJoinRequest(c.ctx, &group.CreateJoin{
-		GroupId:         groupID,
-		Type:            group.JoinType_JOIN_REQUEST,
-		SenderPeerId:    currPeerID,
-		RecipientPeerId: "",
-		Status:          group.INVITE_STATUS_PENDING,
-	}, authContext)
-	if err != nil {
-		c.reportError("send join request: create request", err)
-		return
-	}
-	c.l.Println("join request sent successfully")
 }
 
 func (c *Cli) requestIDArg(index int, usage string) (int64, bool) {
@@ -998,35 +235,11 @@ func (c *Cli) commandArg(index int) string {
 	return c.commandArgs[index]
 }
 
-func (c *Cli) Start() error {
-	err := c.initPeer()
+func validateLocalDir(localDir string) bool {
+	info, err := os.Stat(localDir)
 	if err != nil {
-		return fmt.Errorf("initialize peer: %w", err)
+		return false
 	}
-	currPeerID, err := c.pm.GetPeerId()
-	if err != nil {
-		return fmt.Errorf("get local peer ID: %w", err)
-	}
-	localDirMap, err := config.GetLocalDirs(currPeerID)
-	if err != nil {
-		return fmt.Errorf("read local directory config: %w", err)
-	}
-	for groupID, localDir := range localDirMap {
-		err = c.pm.AddPeerToGroup(currPeerID, groupID, localDir)
-		if err != nil {
-			c.l.Printf("Skipping local folder %q for group %s: %v", localDir, groupID, err)
-			continue
-		}
-		info, statErr := os.Stat(localDir)
-		if statErr != nil || !info.IsDir() {
-			if statErr != nil {
-				c.l.Printf("Skipping local folder %q for group %s: %v", localDir, groupID, statErr)
-			} else {
-				c.l.Printf("Skipping local folder %q for group %s: path is not a directory", localDir, groupID)
-			}
-			continue
-		}
-		go c.watcher.WatchFile(localDir, groupID)
-	}
-	return nil
+
+	return info.IsDir()
 }

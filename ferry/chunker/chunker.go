@@ -24,14 +24,14 @@ func (c *Chunker) ChunkFile(filePath string) ([]types.Chunk, error) {
 	defer file.Close()
 	buf := make([]byte, c.ChunkLen*1024)
 	chunkIdx := 0
-	chunks := make([]types.Chunk, 0)
+	var chunks []types.Chunk
 	for {
 		n, err := file.Read(buf)
-		if err != nil {
-			return []types.Chunk{}, err
-		}
 		if err == io.EOF {
 			break
+		}
+		if err != nil {
+			return []types.Chunk{}, err
 		}
 		chunk := types.Chunk{
 			Index: uint32(chunkIdx),
@@ -42,6 +42,23 @@ func (c *Chunker) ChunkFile(filePath string) ([]types.Chunk, error) {
 		chunkIdx++
 	}
 	return chunks, nil
+}
+
+func (c *Chunker) HashFile(filePath string) ([32]byte, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	defer file.Close()
+
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return [32]byte{}, err
+	}
+
+	var sum [32]byte
+	copy(sum[:], hash.Sum(nil))
+	return sum, nil
 }
 
 func (c *Chunker) ReadChunk(chunkIdx uint32, filePath string) ([]byte, error) {
@@ -55,7 +72,25 @@ func (c *Chunker) ReadChunk(chunkIdx uint32, filePath string) ([]byte, error) {
 	buf := make([]byte, chunkSize)
 	n, err := file.ReadAt(buf, int64(offset))
 	if err != nil {
-		return nil, err
+		if err != io.EOF || n == 0 {
+			return nil, err
+		}
 	}
-	return buf[:n], nil
+	return buf[:min(n, chunkSize)], nil
+}
+
+func (c *Chunker) WriteChunk(filePath string, chunkIdx uint32, data []byte) error {
+	file, err := os.OpenFile(filePath, os.O_WRONLY|os.O_CREATE, 0644)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	chunkSize := c.ChunkLen * 1024
+	offset := chunkIdx * uint32(chunkSize)
+
+	_, err = file.WriteAt(data, int64(offset))
+	if err != nil {
+		return err
+	}
+	return nil
 }

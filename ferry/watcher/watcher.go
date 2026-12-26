@@ -3,14 +3,18 @@ package watcher
 import (
 	"log"
 	"os"
+	"path/filepath"
+	"sync"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/uddinArsalan/ferry/types"
 )
 
 type Watcher struct {
-	eventChan chan types.Event
-	watcher   *fsnotify.Watcher
+	mu             *sync.Mutex
+	activeWatchers map[string]struct{}
+	eventChan      chan types.Event
+	watcher        *fsnotify.Watcher
 }
 
 func NewWatcher(eventChan chan types.Event) (*Watcher, error) {
@@ -20,8 +24,10 @@ func NewWatcher(eventChan chan types.Event) (*Watcher, error) {
 		return nil, err
 	}
 	return &Watcher{
-		eventChan: eventChan,
-		watcher:   watcher,
+		mu:             &sync.Mutex{},
+		activeWatchers: map[string]struct{}{},
+		eventChan:      eventChan,
+		watcher:        watcher,
 	}, nil
 }
 
@@ -30,10 +36,23 @@ func (w *Watcher) Close() error {
 }
 
 func (w *Watcher) WatchFile(dirPath string, groupID string) {
+	w.mu.Lock()
+	_, ok := w.activeWatchers[groupID]
+	if ok {
+		log.Println("watcher already exists for this group")
+		return
+	}
+	defer w.mu.Unlock()
 	dirs := make(chan string)
+	rootDirPath, err := filepath.Abs(dirPath)
+	if err != nil {
+		log.Printf("error in path %v", err)
+		return
+	}
+	rootDirPath = filepath.Clean(rootDirPath)
 	go func() {
 		defer close(dirs)
-		if err := w.recursiveDir(dirPath, dirs); err != nil {
+		if err := w.recursiveDir(rootDirPath, dirs); err != nil {
 			log.Printf("Error in recursive dir: %v", err)
 			return
 		}
@@ -56,7 +75,7 @@ func (w *Watcher) WatchFile(dirPath string, groupID string) {
 				if event.Has(fsnotify.Chmod) {
 					continue
 				}
-				if event.Has(fsnotify.Create) {
+				if event.Has(types.EventCreate) {
 					info, err := os.Stat(event.Name)
 					if err != nil {
 						continue
@@ -68,10 +87,16 @@ func (w *Watcher) WatchFile(dirPath string, groupID string) {
 						}
 					}
 				}
+				relPath, err := filepath.Rel(rootDirPath, event.Name)
+				if err != nil {
+					log.Printf("error in relative path %v", err)
+					continue
+				}
 				w.eventChan <- types.Event{
-					Path:    event.Name,
+					Path:    relPath,
 					Op:      types.EventType(event.Op),
 					GroupID: groupID,
+					RootDir: rootDirPath,
 				}
 			case err, ok := <-w.watcher.Errors:
 				if !ok {
@@ -81,7 +106,7 @@ func (w *Watcher) WatchFile(dirPath string, groupID string) {
 			}
 		}
 	}()
-
+	w.activeWatchers[groupID] = struct{}{}
 }
 
 func (w *Watcher) recursiveDir(dirPath string, dirs chan string) error {

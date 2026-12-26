@@ -9,12 +9,14 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/uddinArsalan/ferry/chunker"
 	"github.com/uddinArsalan/ferry/cli"
 	"github.com/uddinArsalan/ferry/client"
 	clientinterceptors "github.com/uddinArsalan/ferry/client_interceptors"
 	"github.com/uddinArsalan/ferry/logger/ferry_logger"
 	"github.com/uddinArsalan/ferry/logger/file_logger"
 	"github.com/uddinArsalan/ferry/peers"
+	"github.com/uddinArsalan/ferry/sqlite"
 	"github.com/uddinArsalan/ferry/tcp"
 	"github.com/uddinArsalan/ferry/types"
 	"github.com/uddinArsalan/ferry/utils"
@@ -59,9 +61,14 @@ func main() {
 	if err != nil {
 		log.Fatalf("error intialisting peer manager")
 	}
+	eventChan := make(chan types.Event, 256)
+	watcher, err := watcher.NewWatcher(eventChan)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	// syncer of local maps and configuration
-	mapSyncer := mapsync.NewMapSyncer(ctx, fileLogger.GetLogger(), pm, groupClient, 20)
+	mapSyncer := mapsync.NewMapSyncer(ctx, fileLogger.GetLogger(), pm, groupClient, 20, *watcher)
 	mapSyncer.Run()
 
 	// node initialisation
@@ -71,22 +78,29 @@ func main() {
 		log.Fatal(err)
 	}
 
-	eventChan := make(chan types.Event)
-
-	watcher, err := watcher.NewWatcher(eventChan)
+	sqliteDB, err := sqlite.NewDB()
 	if err != nil {
 		log.Fatal(err)
 	}
+
+	chunker := chunker.NewChunker(16)
 
 	// creating new node
-	node, err := tcp.NewNode(ctx, privKey, pm, eventChan, 30, fileLogger.GetLogger())
+	node, err := tcp.NewNode(ctx, privKey, pm, eventChan, 30, fileLogger.GetLogger(), sqliteDB, chunker)
 
 	if err != nil {
 		log.Fatal(err)
 	}
+
 	node.Start()
 
-	cli := cli.NewCli(ctx, ferryLogger.GetLogger(), authClient, groupClient, peerClient, pm, node, watcher)
+	cli := cli.NewCli(ctx,
+		ferryLogger.GetLogger(),
+		authClient,
+		groupClient,
+		peerClient,
+		pm, node,
+		watcher, chunker, sqliteDB)
 	cli.Start()
 	cli.TakeUserParams()
 
@@ -111,3 +125,12 @@ func main() {
 
 	close(eventChan)
 }
+
+// Watch a folder and print file change events
+// Hash a file and store the hash
+// Compare two directory snapshots and list the differences
+// Send one file from device A to device B
+// Send it in chunks, with retry on failure
+// Two-way sync, then conflict handling
+
+// first we are checking for events possible events is
