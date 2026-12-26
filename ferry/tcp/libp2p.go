@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -206,7 +207,11 @@ func readData(rw *bufio.ReadWriter, chunker chunker.Chunker) {
 			log.Printf("error parsing data %v", err)
 			return
 		}
-		chunker.WriteChunk(msg.FilePath, msg.Index, msg.Data)
+		absPath := filepath.Join(msg.LocalDir, msg.FilePath)
+		if err := chunker.WriteChunk(absPath, msg.Index, msg.Data); err != nil {
+			log.Printf("error writing chunk: %v", err)
+			continue
+		}
 		log.Printf("Data readed %s", buf[:n])
 	}
 
@@ -215,7 +220,9 @@ func readData(rw *bufio.ReadWriter, chunker chunker.Chunker) {
 type Message struct {
 	Index    uint32
 	Data     []byte
-	FilePath string
+	GroupID  string
+	FilePath string //relative
+	LocalDir string
 }
 
 // this will write data to every peer of a group id
@@ -236,7 +243,9 @@ func (n *Node) WriteData(groupID string, msg Message) {
 		data, err := json.Marshal(Message{
 			Index:    msg.Index,
 			Data:     msg.Data,
-			FilePath: localDir,
+			GroupID:  msg.GroupID,
+			FilePath: msg.FilePath,
+			LocalDir: localDir,
 		})
 		if err != nil {
 			log.Printf("invalid message format or error parsing %v", err)
@@ -262,7 +271,9 @@ var (
 
 func (n *Node) checkFileAndWriteData(ctx context.Context, event types.Event) error {
 	if event.Op.Has(types.EventModified) {
-		filePath := event.Path
+		// here the event.Path is a relative path wrt the local dir
+		// we need absolute path
+		filePath := filepath.Join(event.RootDir, filepath.FromSlash(event.Path))
 		log.Println("File modified:", filePath)
 		fileHash, err := n.chunker.HashFile(filePath)
 		if err != nil {
@@ -296,8 +307,9 @@ func (n *Node) checkFileAndWriteData(ctx context.Context, event types.Event) err
 				continue
 			}
 			chunksModified[idx] = Message{
-				Index: index,
-				Data:  chunkData,
+				Index:    index,
+				Data:     chunkData,
+				FilePath: event.Path, // here this is relative path
 			}
 		}
 		grpID := event.GroupID

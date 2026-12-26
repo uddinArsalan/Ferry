@@ -12,7 +12,8 @@ const (
 )
 
 type Event struct {
-	Path    string
+	Path    string // rel path (wrt the root)
+	RootDir string // root dir (sync)
 	Op      EventType
 	GroupID string
 }
