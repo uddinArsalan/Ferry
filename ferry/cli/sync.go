@@ -63,14 +63,14 @@ func (c *Cli) Start() error {
 		info, statErr := os.Stat(localDir)
 		if statErr != nil || !info.IsDir() {
 			if statErr != nil {
-				c.l.Printf("Skipping local folder %q for group %s: %v", localDir, groupID, statErr)
+				c.warn("Skipping local folder %q for group %s: %v", localDir, groupID, statErr)
 			} else {
-				c.l.Printf("Skipping local folder %q for group %s: path is not a directory", localDir, groupID)
+				c.warn("Skipping local folder %q for group %s: path is not a directory", localDir, groupID)
 			}
 			continue
 		}
 		if err = c.pm.AddPeerToGroup(currPeerID, groupID, localDir); err != nil {
-			c.l.Printf("Skipping local folder %q for group %s: %v", localDir, groupID, err)
+			c.warn("Skipping local folder %q for group %s: %v", localDir, groupID, err)
 			continue
 		}
 		go c.watcher.WatchFile(localDir, groupID)

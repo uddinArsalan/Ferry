@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/uddinArsalan/ferry/types"
 )
@@ -80,6 +81,9 @@ func (c *Chunker) ReadChunk(chunkIdx uint32, filePath string) ([]byte, error) {
 }
 
 func (c *Chunker) WriteChunk(filePath string, chunkIdx uint32, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(filePath), 0755); err != nil {
+		return err
+	}
 	file, err := os.OpenFile(filePath, os.O_WRONLY|os.O_CREATE, 0644)
 	if err != nil {
 		return err

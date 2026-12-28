@@ -16,4 +16,5 @@ type Event struct {
 	RootDir string // root dir (sync)
 	Op      EventType
 	GroupID string
+	IsDir   bool
 }

@@ -15,7 +15,7 @@ func (c *Cli) initPeer() error {
 	if err != nil {
 		return fmt.Errorf("get authentication: %w", err)
 	}
-	c.l.Println("Init peer creation")
+	c.info("Initializing peer...")
 	peerID, err := utils.GetPeerId()
 	if err != nil {
 		return fmt.Errorf("get local peer ID: %w", err)
@@ -82,25 +82,26 @@ func (c *Cli) initPeer() error {
 	return nil
 }
 
-func (c *Cli) getPeer() {
+func (c *Cli) getPeer() error {
 	authContext, err := AuthContext()
 	if err != nil {
-		c.reportError("get peer: get authentication", err)
-		return
+		return err
 	}
 	peerID, err := utils.GetPeerId()
 	if err != nil {
-		c.reportError("get local peer ID", err)
-		return
+		return fmt.Errorf("get local peer ID: %w", err)
 	}
 	p, err := c.peerClient.GetPeer(c.ctx, &peer.GetPeerRequest{
 		PeerId: peerID,
 	}, authContext)
 	if err != nil {
-		c.reportError("lookup peer: get peer", err)
-		c.l.Println("peer not found: please initialise first")
-		return
+		if status.Code(err) == codes.NotFound {
+			c.l.Println("Peer not registered yet. Run 'init' first.")
+			return nil
+		}
+		return err
 	}
-	c.l.Printf("Peer ID: %s\n Name: %s\n Address: %s\n Port: %d",
+	c.l.Printf("Peer ID: %s\nName: %s\nAddress: %s\nPort: %d",
 		p.PeerId, p.Name, p.Address, p.Port)
+	return nil
 }

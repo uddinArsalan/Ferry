@@ -13,7 +13,7 @@ type FileLogger struct {
 }
 
 func NewFileLogger() (*FileLogger, error) {
-	path := filepath.Join("..", "..", "logs", "app.log")
+	path := filepath.Join("..", "logs", "app.log")
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return nil, err
 	}

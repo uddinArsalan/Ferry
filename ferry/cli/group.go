@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"github.com/uddinArsalan/ferry-proto/group"
 	"github.com/uddinArsalan/ferry-proto/peer"
 	"github.com/uddinArsalan/ferry/config"
@@ -15,112 +16,95 @@ import (
 // this will just be a admin/owner for req and all
 // otherwise it will be the owner as well as the member
 // sync id represent local grp id
-func (c *Cli) createGroup() {
+func (c *Cli) createGroup() error {
 	authContext, err := AuthContext()
 	if err != nil {
-		c.reportError("create group: get authentication", err)
-		return
+		return err
+	}
+	currPeerID, err := c.requirePeerID()
+	if err != nil {
+		return err
 	}
 	name, err := c.readInput("Enter the group name:")
 	if err != nil {
-		c.reportError("create group: read group name", err)
-		return
+		return fmt.Errorf("read group name: %w", err)
 	}
 	if name == "" {
 		c.l.Println("Group name is required.")
-		return
+		return nil
 	}
-	c.l.Println("Wait till we create your group...")
+	c.info("Creating group...")
 
 	groupID, err := utils.NewId()
 	if err != nil {
-		c.reportError("create group ID", err)
-		return
-	}
-
-	currPeerID, err := c.pm.GetPeerId()
-	if err != nil {
-		c.reportError("get local peer ID", err)
-		return
+		return fmt.Errorf("create group ID: %w", err)
 	}
 
 	_, err = c.groupClient.CreateGroup(c.ctx,
 		&group.CreateGroupRequest{GroupId: groupID, Name: name, PeerId: currPeerID}, authContext)
 	if err != nil {
-		c.reportError("create group on server", err)
-		return
+		return err
 	}
 
 	c.pm.AddGroup(groupID, name)
 
 	localDir, err := c.readInput("Enter the local directory to sync:")
 	if err != nil {
-		c.reportError("read local directory", err)
-		return
+		return fmt.Errorf("read local directory: %w", err)
 	}
-
 	if localDir == "" {
 		c.l.Println("Local directory is required.")
-		return
+		return nil
 	}
-
 	if !validateLocalDir(localDir) {
-		c.l.Printf("invalid directory location")
-		return
+		c.l.Println("Invalid directory location.")
+		return nil
 	}
 
 	// need to persist (groupid,local_dir) so if client disconnects and connect again
-	err = config.SaveLocalDir(currPeerID, config.LocalDirConfig{
+	if err = config.SaveLocalDir(currPeerID, config.LocalDirConfig{
 		GroupID:  groupID,
 		LocalDir: localDir,
-	})
-	if err != nil {
-		c.reportError("save local directory config", err)
-		return
+	}); err != nil {
+		return fmt.Errorf("save local directory config: %w", err)
 	}
 
 	if err = c.pm.AddPeerToGroup(currPeerID, groupID, localDir); err != nil {
-		c.reportError("add local peer to group", err)
-		return
+		return fmt.Errorf("add local peer to group: %w", err)
 	}
 	c.chunkAndHashFile(localDir)
 	go c.watcher.WatchFile(localDir, groupID)
 
 	c.l.Printf("Group created successfully Group ID = %v\n", groupID)
+	return nil
 }
 
-func (c *Cli) listGroups() {
+func (c *Cli) listGroups() error {
 	authContext, err := AuthContext()
 	if err != nil {
-		c.reportError("list groups: get authentication", err)
-		return
+		return err
 	}
-	currPeerID, err := c.pm.GetPeerId()
+	currPeerID, err := c.requirePeerID()
 	if err != nil {
-		c.reportError("list groups: get local peer ID", err)
-		return
-	}
-	if currPeerID == "" {
-		c.l.Println("Peer is not initialized. Run 'init' first.")
-		return
+		return err
 	}
 	groups, err := c.groupClient.GetGroupsForPeer(c.ctx, &peer.GetPeerRequest{
 		PeerId: currPeerID,
 	}, authContext)
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
-			c.l.Println("groups not found for this current peer")
-			return
+			c.l.Println("No groups found for this peer.")
+			return nil
 		}
-		c.reportError("list groups: look up groups for curr peer", err)
-		return
+		return err
 	}
-	for _, group := range groups.Groups {
+	for _, g := range groups.Groups {
 		c.l.Printf(
-			"Group ID : %s\nGroup Name : %s,\nCreated At : %s\n\n",
-			group.GroupId,
-			group.Name,
-			group.CreatedAt.AsTime().Format("02-Jan-2006 03:04 PM"),
+			"Group ID: %s\nGroup Name: %s\nCreated At: %s\n\n",
+			g.GroupId,
+			g.Name,
+			g.CreatedAt.AsTime().Format("02-Jan-2006 03:04 PM"),
 		)
 	}
+	return nil
 }
