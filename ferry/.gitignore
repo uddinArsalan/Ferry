@@ -1,9 +1,8 @@
 ferry
-root
 app.log
 
 .env
-root-b
-a
-b
 content.txt
+
+first
+second

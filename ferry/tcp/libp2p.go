@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -22,6 +24,7 @@ import (
 	libp2ptls "github.com/libp2p/go-libp2p/p2p/security/tls"
 	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
 	"github.com/uddinArsalan/ferry/chunker"
+	"github.com/uddinArsalan/ferry/config"
 	"github.com/uddinArsalan/ferry/peers"
 	"github.com/uddinArsalan/ferry/sqlite"
 	"github.com/uddinArsalan/ferry/types"
@@ -36,6 +39,7 @@ type Node struct {
 	log       *log.Logger
 	sqliteDB  *sqlite.DB
 	chunker   chunker.Chunker
+	eventLog  bool
 }
 
 var (
@@ -73,10 +77,7 @@ func NewNode(
 		return nil, err
 	}
 
-	node.SetStreamHandler(syncID, func(stream network.Stream) {
-		handleStream(stream, chunker)
-	})
-	return &Node{
+	n := &Node{
 		ctx:       ctx,
 		node:      node,
 		pm:        pm,
@@ -85,7 +86,13 @@ func NewNode(
 		log:       log,
 		sqliteDB:  sqliteDB,
 		chunker:   chunker,
-	}, nil
+		eventLog:  os.Getenv("FERRY_EVENT_LOG") == "1" || strings.EqualFold(os.Getenv("FERRY_EVENT_LOG"), "true"),
+	}
+
+	node.SetStreamHandler(syncID, func(stream network.Stream) {
+		handleStream(stream, chunker, pm, sqliteDB, log)
+	})
+	return n, nil
 }
 
 func (n *Node) Close() error {
@@ -130,8 +137,10 @@ func (n *Node) Start() {
 				if !ok {
 					return
 				}
+				n.logEvent("local op=%s path=%q isDir=%v group=%s", event.Op, event.Path, event.IsDir, event.GroupID)
 				err := n.checkFileAndWriteData(n.ctx, event)
 				if err != nil {
+					n.logEvent("local handle error path=%q err=%v", event.Path, err)
 					continue
 				}
 			}
@@ -143,7 +152,7 @@ func (n *Node) Start() {
 		for {
 			select {
 			case <-n.ctx.Done():
-				log.Println("Node stopped")
+				n.log.Println("[SYNC] node stopped")
 				return
 			case <-n.ticker.C:
 				n.ConnectToPeers(n.pm.GetPeersToConnect())
@@ -178,41 +187,116 @@ func (n *Node) ConnectToPeers(peersToConnect []types.PeerLocal) {
 			n.log.Printf("Error connecting to peer: %v", err)
 			continue
 		}
-		log.Printf("Established connection to %v", p.Peer.Name)
+		n.log.Printf("[SYNC] established connection to %s", p.Peer.Name)
 
 		rw := bufio.NewReadWriter(bufio.NewReader(s), bufio.NewWriter(s))
 		n.pm.UpdatePeerConn(p.Peer.ID, rw)
 
-		go readData(rw, n.chunker)
+		go readData(rw, n.chunker, n.pm, n.sqliteDB, n.log)
 
 	}
 }
 
-func handleStream(s network.Stream, chunker chunker.Chunker) {
+func handleStream(s network.Stream, chunker chunker.Chunker, pm *peers.PeerManager, sqliteDB *sqlite.DB, l *log.Logger) {
 	rw := bufio.NewReadWriter(bufio.NewReader(s), bufio.NewWriter(s))
 
-	go readData(rw, chunker)
+	go readData(rw, chunker, pm, sqliteDB, l)
 }
 
-func readData(rw *bufio.ReadWriter, chunker chunker.Chunker) {
+func (n *Node) logEvent(format string, args ...any) {
+	if !n.eventLog {
+		return
+	}
+	n.log.Printf("[EVENT] "+format, args...)
+}
+
+func resolveLocalDir(pm *peers.PeerManager, msg Message) string {
+	currPeerID, err := pm.GetPeerId()
+	if err == nil && currPeerID != "" && msg.GroupID != "" {
+		if groupPeers, ok := pm.GetGroupPeers(msg.GroupID); ok {
+			if dir := groupPeers[currPeerID].DirPath; dir != "" {
+				return dir
+			}
+		}
+		if dirs, err := config.GetLocalDirs(currPeerID); err == nil {
+			if dir := dirs[msg.GroupID]; dir != "" {
+				return dir
+			}
+		}
+	}
+	return msg.LocalDir
+}
+
+func readData(rw *bufio.ReadWriter, chunker chunker.Chunker, pm *peers.PeerManager, sqliteDB *sqlite.DB, l *log.Logger) {
 	buf := make([]byte, chunker.ChunkLen*1024)
 	for {
 		n, err := rw.Read(buf)
 		if err != nil {
-			log.Printf("error reading data %v", err)
+			l.Printf("[SYNC] read stream closed: %v", err)
 			return
 		}
 		var msg Message
 		if err := json.Unmarshal(buf[:n], &msg); err != nil {
-			log.Printf("error parsing data %v", err)
+			l.Printf("[SYNC] parse message error: %v", err)
 			return
 		}
-		absPath := filepath.Join(msg.LocalDir, msg.FilePath)
-		if err := chunker.WriteChunk(absPath, msg.Index, msg.Data); err != nil {
-			log.Printf("error writing chunk: %v", err)
+		localDir := resolveLocalDir(pm, msg)
+		if localDir == "" {
+			l.Printf("[SYNC] skipping chunk for group %q: local directory not configured", msg.GroupID)
 			continue
 		}
-		log.Printf("Data readed %s", buf[:n])
+		absPath := filepath.Join(localDir, filepath.FromSlash(msg.FilePath))
+		normalizedPath := filepath.ToSlash(absPath)
+
+		if msg.Type.Has(types.EventCreate) || msg.Type.Has(types.EventModified) {
+			if msg.IsDir {
+				err := os.MkdirAll(absPath, 0755)
+				if err != nil {
+					continue
+				}
+			} else {
+				if err := chunker.WriteChunk(absPath, msg.Index, msg.Data); err != nil {
+					l.Printf("[SYNC] write chunk error (%s): %v", msg.FilePath, err)
+					continue
+				}
+				// this is done to update the updated file and chunks on another peer
+				if sqliteDB != nil {
+					if fileHash, err := chunker.HashFile(absPath); err == nil {
+						if chunks, err := chunker.ChunkFile(absPath); err == nil {
+							_ = sqliteDB.UpdateChunks(context.Background(), normalizedPath, fileHash, chunks)
+						}
+					}
+				}
+			}
+		}
+
+		if msg.Type.Has(types.EventRemove) {
+			if msg.IsDir {
+				if sqliteDB != nil {
+					// now need to remove dir files chunks and all from sqlite
+					err := sqliteDB.RemoveNestedFileAndChunks(context.Background(), normalizedPath)
+					if err != nil {
+						continue
+					}
+					err = os.RemoveAll(absPath)
+					if err != nil {
+						continue
+					}
+				}
+			} else {
+				if sqliteDB != nil {
+					err = sqliteDB.RemoveFileAndChunks(context.Background(), normalizedPath)
+					if err != nil {
+						continue
+					}
+					err := os.Remove(absPath)
+					if err != nil {
+						continue
+					}
+				}
+			}
+		}
+
 	}
 
 }
@@ -223,20 +307,24 @@ type Message struct {
 	GroupID  string
 	FilePath string //relative
 	LocalDir string
+	Type     types.EventType
+	IsDir    bool
 }
 
 // this will write data to every peer of a group id
 func (n *Node) WriteData(groupID string, msg Message) {
 	peerMap, ok := n.pm.GetGroupPeers(groupID)
 	if !ok {
-		log.Println("No peers found to share data ")
+		n.log.Printf("[SYNC] no peers found for group %s", groupID)
 		return
 	}
 	for peerID := range peerMap {
-		fmt.Printf("sending message to peer %v: %+v", peerID, msg)
+		if peerID == n.node.ID().String() {
+			continue
+		}
 		rw, err := n.pm.GetPeersConn(peerID)
 		if err != nil {
-			log.Printf("error getting connection details %v", err)
+			n.log.Printf("[SYNC] no active connection for peer %s: %v", peerID, err)
 			continue
 		}
 		localDir := peerMap[peerID].DirPath
@@ -245,23 +333,23 @@ func (n *Node) WriteData(groupID string, msg Message) {
 			Data:     msg.Data,
 			GroupID:  msg.GroupID,
 			FilePath: msg.FilePath,
+			Type:     msg.Type,
+			IsDir:    msg.IsDir,
 			LocalDir: localDir,
 		})
 		if err != nil {
-			log.Printf("invalid message format or error parsing %v", err)
+			n.log.Printf("[SYNC] marshal message error: %v", err)
 			continue
 		}
 		if _, err := rw.Write(data); err != nil {
-			log.Println("write error:", err)
+			n.log.Printf("[SYNC] write error to peer %s: %v", peerID, err)
 			continue
 		}
 
 		if err := rw.Flush(); err != nil {
-			log.Println("flush error:", err)
+			n.log.Printf("[SYNC] flush error to peer %s: %v", peerID, err)
 			continue
 		}
-
-		fmt.Println("message sent successfully")
 	}
 }
 
@@ -270,65 +358,105 @@ var (
 )
 
 func (n *Node) checkFileAndWriteData(ctx context.Context, event types.Event) error {
-	if event.Op.Has(types.EventModified) {
-		// here the event.Path is a relative path wrt the local dir
-		// we need absolute path
-		filePath := filepath.Join(event.RootDir, filepath.FromSlash(event.Path))
-		log.Println("File modified:", filePath)
-		fileHash, err := n.chunker.HashFile(filePath)
-		if err != nil {
-			return err
-		}
-		chunks, err := n.chunker.ChunkFile(filePath)
-		if err != nil {
-			return err
-		}
-		oldChunks, err := n.sqliteDB.GetChunks(ctx, filePath)
-		if err != nil {
-			return err
-		}
-
-		oldChunksByIndex := make(map[uint32]types.Chunk, len(oldChunks))
-		for _, oldChunk := range oldChunks {
-			oldChunksByIndex[oldChunk.Index] = oldChunk
-		}
-		var chunksIndexModified []uint32
-		for _, newChunk := range chunks {
-			oldChunk, exists := oldChunksByIndex[newChunk.Index]
-			if !exists || !bytes.Equal(oldChunk.Hash[:], newChunk.Hash[:]) {
-				chunksIndexModified = append(chunksIndexModified, newChunk.Index)
-			}
-		}
-
-		chunksModified := make([]Message, len(chunksIndexModified))
-		for idx, index := range chunksIndexModified {
-			chunkData, err := n.chunker.ReadChunk(index, filePath)
+	// here the event.Path is a relative path wrt the local dir
+	// we need absolute path
+	n.log.Printf("EVENT %+v", event)
+	filePath := filepath.Join(event.RootDir, filepath.FromSlash(event.Path))
+	normalizedPath := filepath.ToSlash(filePath)
+	if event.Op.Has(types.EventModified) || event.Op.Has(types.EventCreate) {
+		if event.IsDir {
+			n.log.Printf("[SYNC] Directory created: %s", filePath)
+			n.WriteData(event.GroupID, Message{
+				Index:    0,
+				Data:     nil,
+				GroupID:  event.GroupID,
+				FilePath: event.Path,
+				Type:     types.EventCreate,
+				IsDir:    event.IsDir,
+			})
+		} else {
+			n.log.Printf("[SYNC] file modified or created: %s", filePath)
+			fileHash, err := n.chunker.HashFile(filePath)
 			if err != nil {
-				continue
+				return err
 			}
-			chunksModified[idx] = Message{
-				Index:    index,
-				Data:     chunkData,
-				FilePath: event.Path, // here this is relative path
+			chunks, err := n.chunker.ChunkFile(filePath)
+			if err != nil {
+				return err
+			}
+			oldChunks, err := n.sqliteDB.GetChunks(ctx, normalizedPath)
+			if err != nil {
+				if !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				oldChunks = nil
+			}
+
+			oldChunksByIndex := make(map[uint32]types.Chunk, len(oldChunks))
+			for _, oldChunk := range oldChunks {
+				oldChunksByIndex[oldChunk.Index] = oldChunk
+			}
+			var chunksIndexModified []uint32
+			for _, newChunk := range chunks {
+				oldChunk, exists := oldChunksByIndex[newChunk.Index]
+				if !exists || !bytes.Equal(oldChunk.Hash[:], newChunk.Hash[:]) {
+					chunksIndexModified = append(chunksIndexModified, newChunk.Index)
+				}
+			}
+
+			chunksModified := make([]Message, 0, len(chunksIndexModified))
+			for _, index := range chunksIndexModified {
+				chunkData, err := n.chunker.ReadChunk(index, filePath)
+				if err != nil {
+					continue
+				}
+				chunksModified = append(chunksModified, Message{
+					Index:    index,
+					Data:     chunkData,
+					GroupID:  event.GroupID,
+					FilePath: event.Path, // here this is relative path
+					Type:     event.Op,
+					IsDir:    false,
+				})
+			}
+			grpID := event.GroupID
+			for _, msg := range chunksModified {
+				n.WriteData(grpID, msg)
+			}
+			err = n.sqliteDB.UpdateChunks(ctx, normalizedPath, fileHash, chunks)
+			if err != nil {
+				return err
 			}
 		}
-		grpID := event.GroupID
-		for _, msg := range chunksModified {
-			n.WriteData(grpID, msg)
-		}
-
-		err = n.sqliteDB.UpdateChunks(ctx, filePath, fileHash, chunks)
-		if err != nil {
-			return err
-		}
-	}
-
-	if event.Op.Has(types.EventCreate) {
-		log.Println("File created:", event.Path)
 	}
 
 	if event.Op.Has(types.EventRemove) {
-		log.Println("File removed:", event.Path)
+		// (one check to remove dir , as dir doesnt have chunks stored so
+		// either this sqlite will not work for that but it can return error
+		// so we have to check isDir )
+		// have to remove file from file manifests
+		// and chunks and send a event to remove the file
+		if event.IsDir {
+			// here normalizedFilePath is dir path
+			err := n.sqliteDB.RemoveNestedFileAndChunks(n.ctx, normalizedPath)
+			if err != nil {
+				return err
+			}
+		} else {
+			err := n.sqliteDB.RemoveFileAndChunks(n.ctx, normalizedPath)
+			if err != nil {
+				return err
+			}
+		}
+		n.WriteData(event.GroupID, Message{
+			Index:    0,
+			Data:     nil,
+			GroupID:  event.GroupID,
+			FilePath: event.Path,
+			Type:     types.EventRemove,
+			IsDir:    event.IsDir,
+		})
+		n.log.Printf("[SYNC] file removed: %s", event.Path)
 	}
 
 	return nil

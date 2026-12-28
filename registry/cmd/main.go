@@ -59,6 +59,8 @@ func main() {
 	genpeer.RegisterPeerServiceServer(grpcServer, peerServer)
 	genauth.RegisterAuthServiceServer(grpcServer, authServer)
 
+	log.Printf("Listening on %v\n", lis.Addr())
+
 	if err := grpcServer.Serve(lis); err != nil {
 		log.Fatal(err)
 	}

@@ -1,146 +1,121 @@
 package cli
 
 import (
+	"fmt"
+
 	"github.com/uddinArsalan/ferry-proto/group"
 	"github.com/uddinArsalan/ferry/config"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-func (c *Cli) getAllJoinReqByPeer() {
+func (c *Cli) getAllJoinReqByPeer() error {
 	authContext, err := AuthContext()
 	if err != nil {
-		c.reportError("list sent join requests: get authentication", err)
-		return
+		return err
 	}
-	currPeerID, err := c.pm.GetPeerId()
+	currPeerID, err := c.requirePeerID()
 	if err != nil {
-		c.reportError("list sent join requests: get local peer ID", err)
-		return
-	}
-	if currPeerID == "" {
-		c.l.Println("Peer is not initialized. Run 'init' first.")
-		return
+		return err
 	}
 	pendingJoinReq, err := c.groupClient.GetAllPendingJoinRequestsBySender(c.ctx, &group.GetAllPendingRequest{
 		PeerId: currPeerID,
 	}, authContext)
 	if err != nil {
-		c.reportError("list sent join requests", err)
-		return
+		return err
 	}
 	for _, join := range pendingJoinReq.PendingJoinRequests {
 		c.l.Printf("Invite Req: %v\nGroup ID: %v\nGroup Name: %v\nSender Peer Name: %v\nRecipient Peer Name: %v\n\n",
 			join.RequestId, join.GroupId, join.GroupName, join.SenderPeerName, join.RecipientPeerName)
 	}
+	return nil
 }
 
-func (c *Cli) getAllJoinReqForPeer() {
+func (c *Cli) getAllJoinReqForPeer() error {
 	authContext, err := AuthContext()
 	if err != nil {
-		c.reportError("list received join requests: get authentication", err)
-		return
+		return err
 	}
-	currPeerID, err := c.pm.GetPeerId()
+	currPeerID, err := c.requirePeerID()
 	if err != nil {
-		c.reportError("list received join requests: get local peer ID", err)
-		return
-	}
-	if currPeerID == "" {
-		c.l.Println("Peer is not initialized. Run 'init' first.")
-		return
+		return err
 	}
 	pendingJoinReq, err := c.groupClient.GetAllPendingJoinRequestsForOwner(c.ctx, &group.GetAllPendingRequest{
 		PeerId: currPeerID,
 	}, authContext)
 	if err != nil {
-		c.reportError("list received join requests", err)
-		return
+		return err
 	}
 	for _, join := range pendingJoinReq.PendingJoinRequests {
 		c.l.Printf("Invite Req: %v\nGroup ID: %v\nGroup Name: %v\nSender Peer Name: %v\nRecipient Peer Name: %v\n\n",
 			join.RequestId, join.GroupId, join.GroupName, join.SenderPeerName, join.RecipientPeerName)
 	}
+	return nil
 }
 
-func (c *Cli) acceptJoin() {
+func (c *Cli) acceptJoin() error {
 	authContext, err := AuthContext()
 	if err != nil {
-		c.reportError("accept join request: get authentication", err)
-		return
+		return err
 	}
 	requestID, ok := c.requestIDArg(2, "join accept <request_id>")
 	if !ok {
-		return
+		return nil
 	}
-	currPeerID, err := c.pm.GetPeerId()
+	currPeerID, err := c.requirePeerID()
 	if err != nil {
-		c.reportError("accept join request: get local peer ID", err)
-		return
+		return err
 	}
 	_, err = c.groupClient.GetJoinRequest(c.ctx, &group.GetJoinReq{RequestId: requestID}, authContext)
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
 			c.l.Println("Join request not found.")
-		} else {
-			c.reportError("accept join request: get request", err)
+			return nil
 		}
-		return
+		return err
 	}
 	_, err = c.groupClient.RespondToJoinRequest(c.ctx, &group.RespondToJoinReqRequest{
 		RequestId: requestID,
 		PeerId:    currPeerID,
 		Action:    group.Action_ACCEPT,
 	}, authContext)
-	if err != nil {
-		c.reportError("accept join request", err)
-	}
+	return err
 }
 
-func (c *Cli) rejectJoin() {
+func (c *Cli) rejectJoin() error {
 	authContext, err := AuthContext()
 	if err != nil {
-		c.reportError("reject join request: get authentication", err)
-		return
+		return err
 	}
 	requestID, ok := c.requestIDArg(2, "join reject <request_id>")
 	if !ok {
-		return
+		return nil
 	}
-	currPeerID, err := c.pm.GetPeerId()
+	currPeerID, err := c.requirePeerID()
 	if err != nil {
-		c.reportError("reject join request: get local peer ID", err)
-		return
+		return err
 	}
 	_, err = c.groupClient.RespondToJoinRequest(c.ctx, &group.RespondToJoinReqRequest{
 		RequestId: requestID,
 		PeerId:    currPeerID,
 		Action:    group.Action_REJECT,
 	}, authContext)
-	if err != nil {
-		c.reportError("reject join request", err)
-	}
+	return err
 }
 
-func (c *Cli) sendJoinReqToGroup() {
+func (c *Cli) sendJoinReqToGroup() error {
 	authContext, err := AuthContext()
 	if err != nil {
-		c.reportError("send join request: get authentication", err)
-		return
+		return err
 	}
 	groupID := c.commandArg(1)
 	if groupID == "" {
 		c.l.Println("Group ID is required. Usage: join <group_id>")
-		return
+		return nil
 	}
-	currPeerID, err := c.pm.GetPeerId()
+	currPeerID, err := c.requirePeerID()
 	if err != nil {
-		c.reportError("send join request: get local peer ID", err)
-		return
-	}
-	if currPeerID == "" {
-		c.l.Println("Peer is not initialized. Run 'init' first.")
-		return
+		return err
 	}
 	_, err = c.groupClient.CreateJoinRequest(c.ctx, &group.CreateJoin{
 		GroupId:         groupID,
@@ -150,30 +125,27 @@ func (c *Cli) sendJoinReqToGroup() {
 		Status:          group.INVITE_STATUS_PENDING,
 	}, authContext)
 	if err != nil {
-		c.reportError("send join request: create request", err)
-		return
+		return err
 	}
 	localDir, err := c.readInput("Enter the local directory to sync:")
 	if err != nil {
-		c.reportError("join request: read local directory", err)
-		return
+		return fmt.Errorf("read local directory: %w", err)
 	}
 	if localDir == "" {
 		c.l.Println("Local directory is required.")
-		return
+		return nil
 	}
 	if !validateLocalDir(localDir) {
-		c.l.Printf("invalid directory location")
-		return
+		c.l.Println("Invalid directory location.")
+		return nil
 	}
-	err = config.SaveLocalDir(currPeerID, config.LocalDirConfig{
+	if err = config.SaveLocalDir(currPeerID, config.LocalDirConfig{
 		GroupID:  groupID,
 		LocalDir: localDir,
-	})
-	if err != nil {
-		c.reportError("join request: save local directory config", err)
-		return
+	}); err != nil {
+		return fmt.Errorf("save local directory config: %w", err)
 	}
 	c.chunkAndHashFile(localDir)
-	c.l.Println("join request sent successfully")
+	c.l.Println("Join request sent successfully.")
+	return nil
 }

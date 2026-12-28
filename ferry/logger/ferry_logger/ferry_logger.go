@@ -11,7 +11,7 @@ type FerryLogger struct {
 }
 
 func NewFerryLogger() *FerryLogger {
-	log := log.New(os.Stdout, "[FERRY]", 0)
+	log := log.New(os.Stdout, "[FERRY] ", 0)
 	return &FerryLogger{
 		log: log,
 	}

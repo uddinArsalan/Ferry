@@ -24,6 +24,7 @@ func (c *Cli) login() error {
 
 	c.l.Println("Enter your password:")
 	password, err := term.ReadPassword(int(os.Stdin.Fd()))
+	fmt.Println()
 	if err != nil {
 		return fmt.Errorf("read password: %w", err)
 	}
@@ -31,7 +32,7 @@ func (c *Cli) login() error {
 		Email:    email,
 		Password: string(password),
 	}
-	c.l.Println("Wait some time .....")
+	c.info("Logging in...")
 	res, err := c.authClient.Login(c.ctx, &authRequest)
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
@@ -50,12 +51,12 @@ func (c *Cli) login() error {
 	if err = keyring.SaveToKeyRing(res); err != nil {
 		return fmt.Errorf("save authentication tokens: %w", err)
 	}
-	c.l.Println("Logged in successfully")
+	c.info("Logged in successfully.")
 	return nil
 }
 
 func (c *Cli) refresh() error {
-	c.l.Println("Refreshing tokens.")
+	c.info("Refreshing tokens...")
 	token, err := keyring.GetTokens()
 	if err != nil {
 		return fmt.Errorf("read saved tokens: %w", err)
@@ -70,7 +71,7 @@ func (c *Cli) refresh() error {
 	if err = keyring.SaveToKeyRing(res); err != nil {
 		return fmt.Errorf("save refreshed tokens: %w", err)
 	}
-	c.l.Println("Tokens refreshed successfully...")
+	c.info("Tokens refreshed successfully.")
 	return nil
 }
 
@@ -96,6 +97,6 @@ func (c *Cli) registerUser(loginReq *auth.LoginRequest) error {
 	if err = keyring.SaveToKeyRing(res); err != nil {
 		return fmt.Errorf("save authentication tokens: %w", err)
 	}
-	c.l.Println("Registered successfully")
+	c.info("Registered successfully.")
 	return nil
 }

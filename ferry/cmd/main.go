@@ -94,15 +94,17 @@ func main() {
 
 	node.Start()
 
-	cli := cli.NewCli(ctx,
+	appCli := cli.NewCli(ctx,
 		ferryLogger.GetLogger(),
 		authClient,
 		groupClient,
 		peerClient,
 		pm, node,
 		watcher, chunker, sqliteDB)
-	cli.Start()
-	cli.TakeUserParams()
+	if err := appCli.Start(); err != nil {
+		ferryLogger.GetLogger().Printf("Startup note: %s", cli.FormatError(err))
+	}
+	appCli.TakeUserParams()
 
 	// here we delebirately stop so when user do exit from cli other things also close
 	stop()
